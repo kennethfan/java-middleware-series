@@ -19,13 +19,13 @@ def fig1():
             ("RocketMQ · 9 篇", "2.44 万字 · 5+4 篇 · 队列/事务/延迟/NameServer"),
             ("MySQL · 12 篇", "3.66 万字 · 5+7 篇 · B+树/执行/日志/MVCC/锁/复制"),
         ]),
-        ("检索、协调与宽表 · 3 个系列", "Elasticsearch · ZooKeeper · HBase", TEAL, [
+        ("检索、协调、宽表与注册配置 · 4 个系列", "Elasticsearch · ZooKeeper · HBase · Nacos", TEAL, [
             ("Elasticsearch · 10 篇", "3.19 万字 · 5+5 篇 · 倒排/分片/查询/聚合/选主"),
             ("ZooKeeper · 7 篇", "2.52 万字 · 5+2 篇 · ZNode/Watcher/Zab/选主/锁/运维"),
             ("HBase · 8 篇", "4.08 万字 · 5+3 篇 · 写读/Compaction/SCP/MVCC/RowKey/调优"),
+            ("Nacos · 8 篇", "4.24 万字 · 5+3 篇 · 发现/Distro/Raft/配置/灰度/迁移"),
         ]),
-        ("待完成 · 5 个系列 · 43 篇", "Nacos → Apollo → Dubbo → MyBatis → Spring", PURPLE, [
-            ("Nacos · 8 篇", "规划 5+3 篇 · 发现/健康检查/Distro/Raft/配置"),
+        ("待完成 · 4 个系列 · 35 篇", "Apollo → Dubbo → MyBatis → Spring", PURPLE, [
             ("Apollo · 7 篇", "规划 5+2 篇 · 配置模型/推送/灰度/高可用"),
             ("Dubbo · 10 篇", "规划 5+5 篇 · Invoker/SPI/暴露引用/集群/治理"),
             ("MyBatis · 6 篇", "规划 5+1 篇 · Mapper/Executor/缓存/插件"),
@@ -34,12 +34,12 @@ def fig1():
     ]
     return knowledge_map(
         "全局索引 · 12 个子系列",
-        ["已完成 7/12 系列 · 68/111 篇 · 22.5 万字",
+        ["已完成 8/12 系列 · 76/111 篇 · 26.8 万字",
          "每个子系列只保留一个入口：00-索引.html"],
         groups,
-        ["合计：已完成 7/12 系列 · 68/111 篇（61%）",
-         "已交付约 22.5 万字 · 1277 张代码截图",
-         "下一步：Nacos（8 篇）"],
+        ["合计：已完成 8/12 系列 · 76/111 篇（68.5%）",
+         "已交付约 26.8 万字 · 1431 张代码截图",
+         "下一步：Apollo（7 篇）"],
     )
 
 

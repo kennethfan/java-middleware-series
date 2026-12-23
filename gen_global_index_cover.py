@@ -52,17 +52,17 @@ d.text((132, 156), "JAVA MIDDLEWARE DEEP DIVE   ·   GLOBAL INDEX", font=F(22), 
 d.text((132, 210), "全局索引", font=F(46), fill=TEXT)
 d.text((132, 296), "12 个子系列", font=F(40), fill=ACCENT)
 
-d.text((132, 410), "7 个已完成系列 · 68 篇 · 22.5 万字", font=F(20), fill=SUB)
-d.text((132, 460), "每个子系列只挂索引页 · 其余 5 个系列待写", font=F(18), fill=MUTED)
-d.text((132, 646), "middleware-series  ·  7/12 series  ·  global index", font=M(20), fill=MUTED)
-d.text((132 + d.textlength("middleware-series  ·  7/12 series  ·  global index", font=M(20)), 646), "", font=F(20), fill=MUTED)
+d.text((132, 410), "8 个已完成系列 · 76 篇 · 26.8 万字", font=F(20), fill=SUB)
+d.text((132, 460), "每个子系列只挂索引页 · 其余 4 个系列待写", font=F(18), fill=MUTED)
+d.text((132, 646), "middleware-series  ·  8/12 series  ·  global index", font=M(20), fill=MUTED)
+d.text((132 + d.textlength("middleware-series  ·  8/12 series  ·  global index", font=M(20)), 646), "", font=F(20), fill=MUTED)
 
 # 右侧四张形态卡
 rows = [
     ("① 缓存与消息", "3 个系列", "Redis 12 · Kafka 10 · RocketMQ 9", BLUE),
     ("② 数据库与检索", "2 个系列", "MySQL 12 · Elasticsearch 10", TEAL),
-    ("③ 协调与宽表", "2 个系列", "ZooKeeper 7 · HBase 8", AMBER),
-    ("④ 待完成", "5 个系列 · 43 篇", "Nacos/Apollo/Dubbo/MyBatis/Spring", PURPLE),
+    ("③ 协调、宽表与配置", "3 个系列", "ZK 7 · HBase 8 · Nacos 8", AMBER),
+    ("④ 待完成", "4 个系列 · 35 篇", "Apollo/Dubbo/MyBatis/Spring", PURPLE),
 ]
 y = 108
 for name, tag, desc, color in rows:

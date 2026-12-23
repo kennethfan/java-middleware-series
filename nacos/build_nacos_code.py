@@ -54,7 +54,7 @@ for lang, code in blocks:
     lexer = LEXERS.get(lang.lower(), TextLexer()) if lang else TextLexer()
     body = highlight(code.rstrip("\n"), lexer, fmt)
     parts.append(
-        f'<section style="width:fit-content;max-width:1180px;background:#272822;'
+        f'<section style="width:fit-content;max-width:1200px;background:#272822;'
         f'border:1px solid #3d4037;border-radius:10px;padding:16px 20px;'
         f'margin:0 0 22px;overflow:hidden;">{body}</section>'
     )
