@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><style>
+body{margin:0;padding:24px;background:#0f1115;}
+.highlight{background:transparent;}
+section pre{margin:0;font-family:'SF Mono',Menlo,Consolas,'PingFang SC',monospace;
+font-size:15px;line-height:1.7;white-space:pre;}
+pre { line-height: 125%; }
+td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.highlight .hll { background-color: #49483e }
+.highlight { background: #272822; color: #F8F8F2 }
+.highlight .c { color: #959077 } /* Comment */
+.highlight .err { color: #ED007E; background-color: #1E0010 } /* Error */
+.highlight .esc { color: #F8F8F2 } /* Escape */
+.highlight .g { color: #F8F8F2 } /* Generic */
+.highlight .k { color: #66D9EF } /* Keyword */
+.highlight .l { color: #AE81FF } /* Literal */
+.highlight .n { color: #F8F8F2 } /* Name */
+.highlight .o { color: #FF4689 } /* Operator */
+.highlight .x { color: #F8F8F2 } /* Other */
+.highlight .p { color: #F8F8F2 } /* Punctuation */
+.highlight .ch { color: #959077 } /* Comment.Hashbang */
+.highlight .cm { color: #959077 } /* Comment.Multiline */
+.highlight .cp { color: #959077 } /* Comment.Preproc */
+.highlight .cpf { color: #959077 } /* Comment.PreprocFile */
+.highlight .c1 { color: #959077 } /* Comment.Single */
+.highlight .cs { color: #959077 } /* Comment.Special */
+.highlight .gd { color: #FF4689 } /* Generic.Deleted */
+.highlight .ge { color: #F8F8F2; font-style: italic } /* Generic.Emph */
+.highlight .ges { color: #F8F8F2; font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.highlight .gr { color: #F8F8F2 } /* Generic.Error */
+.highlight .gh { color: #F8F8F2 } /* Generic.Heading */
+.highlight .gi { color: #A6E22E } /* Generic.Inserted */
+.highlight .go { color: #66D9EF } /* Generic.Output */
+.highlight .gp { color: #FF4689; font-weight: bold } /* Generic.Prompt */
+.highlight .gs { color: #F8F8F2; font-weight: bold } /* Generic.Strong */
+.highlight .gu { color: #959077 } /* Generic.Subheading */
+.highlight .gt { color: #F8F8F2 } /* Generic.Traceback */
+.highlight .kc { color: #66D9EF } /* Keyword.Constant */
+.highlight .kd { color: #66D9EF } /* Keyword.Declaration */
+.highlight .kn { color: #FF4689 } /* Keyword.Namespace */
+.highlight .kp { color: #66D9EF } /* Keyword.Pseudo */
+.highlight .kr { color: #66D9EF } /* Keyword.Reserved */
+.highlight .kt { color: #66D9EF } /* Keyword.Type */
+.highlight .ld { color: #E6DB74 } /* Literal.Date */
+.highlight .m { color: #AE81FF } /* Literal.Number */
+.highlight .s { color: #E6DB74 } /* Literal.String */
+.highlight .na { color: #A6E22E } /* Name.Attribute */
+.highlight .nb { color: #F8F8F2 } /* Name.Builtin */
+.highlight .nc { color: #A6E22E } /* Name.Class */
+.highlight .no { color: #66D9EF } /* Name.Constant */
+.highlight .nd { color: #A6E22E } /* Name.Decorator */
+.highlight .ni { color: #F8F8F2 } /* Name.Entity */
+.highlight .ne { color: #A6E22E } /* Name.Exception */
+.highlight .nf { color: #A6E22E } /* Name.Function */
+.highlight .nl { color: #F8F8F2 } /* Name.Label */
+.highlight .nn { color: #F8F8F2 } /* Name.Namespace */
+.highlight .nx { color: #A6E22E } /* Name.Other */
+.highlight .py { color: #F8F8F2 } /* Name.Property */
+.highlight .nt { color: #FF4689 } /* Name.Tag */
+.highlight .nv { color: #F8F8F2 } /* Name.Variable */
+.highlight .ow { color: #FF4689 } /* Operator.Word */
+.highlight .pm { color: #F8F8F2 } /* Punctuation.Marker */
+.highlight .w { color: #F8F8F2 } /* Text.Whitespace */
+.highlight .mb { color: #AE81FF } /* Literal.Number.Bin */
+.highlight .mf { color: #AE81FF } /* Literal.Number.Float */
+.highlight .mh { color: #AE81FF } /* Literal.Number.Hex */
+.highlight .mi { color: #AE81FF } /* Literal.Number.Integer */
+.highlight .mo { color: #AE81FF } /* Literal.Number.Oct */
+.highlight .sa { color: #E6DB74 } /* Literal.String.Affix */
+.highlight .sb { color: #E6DB74 } /* Literal.String.Backtick */
+.highlight .sc { color: #E6DB74 } /* Literal.String.Char */
+.highlight .dl { color: #E6DB74 } /* Literal.String.Delimiter */
+.highlight .sd { color: #E6DB74 } /* Literal.String.Doc */
+.highlight .s2 { color: #E6DB74 } /* Literal.String.Double */
+.highlight .se { color: #AE81FF } /* Literal.String.Escape */
+.highlight .sh { color: #E6DB74 } /* Literal.String.Heredoc */
+.highlight .si { color: #E6DB74 } /* Literal.String.Interpol */
+.highlight .sx { color: #E6DB74 } /* Literal.String.Other */
+.highlight .sr { color: #E6DB74 } /* Literal.String.Regex */
+.highlight .s1 { color: #E6DB74 } /* Literal.String.Single */
+.highlight .ss { color: #E6DB74 } /* Literal.String.Symbol */
+.highlight .bp { color: #F8F8F2 } /* Name.Builtin.Pseudo */
+.highlight .fm { color: #A6E22E } /* Name.Function.Magic */
+.highlight .vc { color: #F8F8F2 } /* Name.Variable.Class */
+.highlight .vg { color: #F8F8F2 } /* Name.Variable.Global */
+.highlight .vi { color: #F8F8F2 } /* Name.Variable.Instance */
+.highlight .vm { color: #F8F8F2 } /* Name.Variable.Magic */
+.highlight .il { color: #AE81FF } /* Literal.Number.Integer.Long */
+</style></head><body>
+<section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="kt">void</span><span class="w"> </span><span class="nf">aeMain</span><span class="p">(</span><span class="n">aeEventLoop</span><span class="w"> </span><span class="o">*</span><span class="n">eventLoop</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">eventLoop</span><span class="o">-&gt;</span><span class="n">stop</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">eventLoop</span><span class="o">-&gt;</span><span class="n">stop</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">aeProcessEvents</span><span class="p">(</span><span class="n">eventLoop</span><span class="p">,</span><span class="w"> </span><span class="n">AE_ALL_EVENTS</span><span class="o">|</span>
+<span class="w">                                   </span><span class="n">AE_CALL_BEFORE_SLEEP</span><span class="o">|</span>
+<span class="w">                                   </span><span class="n">AE_CALL_AFTER_SLEEP</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="p">}</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">aeEventLoop</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">maxfd</span><span class="p">;</span><span class="w">                    </span><span class="c1">// 当前监听的最大 fd</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">setsize</span><span class="p">;</span><span class="w">                  </span><span class="c1">// 可监听的 fd 总数</span>
+<span class="w">    </span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="n">timeEventNextId</span><span class="p">;</span><span class="w">    </span><span class="c1">// 时间事件 ID</span>
+<span class="w">    </span><span class="n">aeFileEvent</span><span class="w"> </span><span class="o">*</span><span class="n">events</span><span class="p">;</span><span class="w">          </span><span class="c1">// 已注册的文件事件（按 fd 索引）</span>
+<span class="w">    </span><span class="n">aeFiredEvent</span><span class="w"> </span><span class="o">*</span><span class="n">fired</span><span class="p">;</span><span class="w">          </span><span class="c1">// 就绪的事件（epoll 返回）</span>
+<span class="w">    </span><span class="n">aeTimeEvent</span><span class="w"> </span><span class="o">*</span><span class="n">timeEventHead</span><span class="p">;</span><span class="w">   </span><span class="c1">// 时间事件链表</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">stop</span><span class="p">;</span><span class="w">                     </span><span class="c1">// 停止标志</span>
+<span class="w">    </span><span class="kt">void</span><span class="w"> </span><span class="o">*</span><span class="n">apidata</span><span class="p">;</span><span class="w">                </span><span class="c1">// 多路复用 API 的数据（epoll 实例）</span>
+<span class="w">    </span><span class="n">aeBeforeSleepProc</span><span class="w"> </span><span class="o">*</span><span class="n">beforesleep</span><span class="p">;</span><span class="w">   </span><span class="c1">// 休眠前回调</span>
+<span class="w">    </span><span class="n">aeBeforeSleepProc</span><span class="w"> </span><span class="o">*</span><span class="n">aftersleep</span><span class="p">;</span><span class="w">    </span><span class="c1">// 休眠后回调</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">flags</span><span class="p">;</span>
+<span class="p">}</span><span class="w"> </span><span class="n">aeEventLoop</span><span class="p">;</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="k">static</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="nf">aeApiPoll</span><span class="p">(</span><span class="n">aeEventLoop</span><span class="w"> </span><span class="o">*</span><span class="n">eventLoop</span><span class="p">,</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">timeval</span><span class="w"> </span><span class="o">*</span><span class="n">tvp</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">aeApiState</span><span class="w"> </span><span class="o">*</span><span class="n">state</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">eventLoop</span><span class="o">-&gt;</span><span class="n">apidata</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">retval</span><span class="p">,</span><span class="w"> </span><span class="n">numevents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">tvp</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">NULL</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="c1">// 把 timeval 转成毫秒超时</span>
+<span class="w">        </span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">tvp</span><span class="o">-&gt;</span><span class="n">tv_sec</span><span class="o">*</span><span class="mi">1000</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">tvp</span><span class="o">-&gt;</span><span class="n">tv_usec</span><span class="o">/</span><span class="mi">1000</span><span class="p">);</span>
+<span class="w">        </span><span class="n">retval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">epoll_wait</span><span class="p">(</span><span class="n">state</span><span class="o">-&gt;</span><span class="n">epfd</span><span class="p">,</span><span class="w"> </span><span class="n">state</span><span class="o">-&gt;</span><span class="n">events</span><span class="p">,</span><span class="w"> </span><span class="n">eventLoop</span><span class="o">-&gt;</span><span class="n">setsize</span><span class="p">,</span>
+<span class="w">                            </span><span class="n">timeout</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="c1">// 无限等待</span>
+<span class="w">        </span><span class="n">retval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">epoll_wait</span><span class="p">(</span><span class="n">state</span><span class="o">-&gt;</span><span class="n">epfd</span><span class="p">,</span><span class="w"> </span><span class="n">state</span><span class="o">-&gt;</span><span class="n">events</span><span class="p">,</span><span class="w"> </span><span class="n">eventLoop</span><span class="o">-&gt;</span><span class="n">setsize</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">retval</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="c1">// 把 epoll 返回的事件翻译成 aeFiredEvent</span>
+<span class="w">        </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">numevents</span><span class="p">;</span><span class="w"> </span><span class="n">j</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">            </span><span class="n">eventLoop</span><span class="o">-&gt;</span><span class="n">fired</span><span class="p">[</span><span class="n">j</span><span class="p">].</span><span class="n">fd</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">epoll_event</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">fd</span><span class="p">;</span>
+<span class="w">            </span><span class="n">eventLoop</span><span class="o">-&gt;</span><span class="n">fired</span><span class="p">[</span><span class="n">j</span><span class="p">].</span><span class="n">mask</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">映射后的</span><span class="w"> </span><span class="n">AE_READABLE</span><span class="o">/</span><span class="n">AE_WRITABLE</span><span class="p">;</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">numevents</span><span class="p">;</span>
+<span class="p">}</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="c1">// src/ae.c: aeProcessEvents()</span>
+<span class="n">usUntilTimer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">usUntilEarliestTimer</span><span class="p">(</span><span class="n">eventLoop</span><span class="p">);</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">usUntilTimer</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="c1">// epoll_wait 最多等到最近一个定时事件到期</span>
+<span class="w">    </span><span class="n">tv</span><span class="p">.</span><span class="n">tv_sec</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">usUntilTimer</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">1000000</span><span class="p">;</span>
+<span class="w">    </span><span class="n">tv</span><span class="p">.</span><span class="n">tv_usec</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">usUntilTimer</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">1000000</span><span class="p">;</span>
+<span class="w">    </span><span class="n">tvp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">tv</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="n">numevents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">aeApiPoll</span><span class="p">(</span><span class="n">eventLoop</span><span class="p">,</span><span class="w"> </span><span class="n">tvp</span><span class="p">);</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="c1">// src/server.c: initServer()</span>
+<span class="n">aeCreateFileEvent</span><span class="p">(</span><span class="n">server</span><span class="p">.</span><span class="n">el</span><span class="p">,</span><span class="w"> </span><span class="n">server</span><span class="p">.</span><span class="n">ipfd</span><span class="p">[</span><span class="n">j</span><span class="p">],</span><span class="w"> </span><span class="n">AE_READABLE</span><span class="p">,</span>
+<span class="w">                  </span><span class="n">acceptTcpHandler</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">);</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="c1">// src/networking.c</span>
+<span class="n">aeCreateFileEvent</span><span class="p">(</span><span class="n">server</span><span class="p">.</span><span class="n">el</span><span class="p">,</span><span class="w"> </span><span class="n">fd</span><span class="p">,</span><span class="w"> </span><span class="n">AE_READABLE</span><span class="p">,</span>
+<span class="w">                  </span><span class="n">readQueryFromClient</span><span class="p">,</span><span class="w"> </span><span class="n">c</span><span class="p">);</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span>aeProcessEvents()
+   ├─ beforesleep 回调          ← 处理待发送数据、后台任务
+   ├─ aeApiPoll()               ← 阻塞等待，直到有 fd 就绪
+   ├─ aftersleep 回调
+   └─ 遍历 fired[] 数组
+        ├─ 可读事件 → readQueryFromClient()
+        └─ 可写事件 → sendReplyToClient()
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="c1">// src/ae.c: aeProcessEvents()</span>
+<span class="n">usUntilTimer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">usUntilEarliestTimer</span><span class="p">(</span><span class="n">eventLoop</span><span class="p">);</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">usUntilTimer</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">tv</span><span class="p">.</span><span class="n">tv_sec</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">usUntilTimer</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">1000000</span><span class="p">;</span>
+<span class="w">    </span><span class="n">tv</span><span class="p">.</span><span class="n">tv_usec</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">usUntilTimer</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">1000000</span><span class="p">;</span>
+<span class="w">    </span><span class="n">tvp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">tv</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="n">numevents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">aeApiPoll</span><span class="p">(</span><span class="n">eventLoop</span><span class="p">,</span><span class="w"> </span><span class="n">tvp</span><span class="p">);</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span>*3\r\n$3\r\nSET\r\n$4\r\nname\r\n$5\r\nredis\r\n
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="kt">void</span><span class="w"> </span><span class="nf">addReply</span><span class="p">(</span><span class="n">client</span><span class="w"> </span><span class="o">*</span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="n">robj</span><span class="w"> </span><span class="o">*</span><span class="n">obj</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">prepareClientToWrite</span><span class="p">(</span><span class="n">c</span><span class="p">)</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">C_OK</span><span class="p">)</span><span class="w"> </span><span class="k">return</span><span class="p">;</span>
+<span class="w">    </span><span class="c1">// 优先用静态缓冲区，放不下才用 reply 链表</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">addReplyToClientBuf</span><span class="p">(</span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="n">obj</span><span class="o">-&gt;</span><span class="n">ptr</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">C_ERR</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">addReplyToClientReply</span><span class="p">(</span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="n">obj</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="p">}</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span>客户端 connect()
+    → acceptTcpHandler()              建连，注册读事件
+    → aeMain() 循环
+        → aeProcessEvents()
+            → beforesleep: 刷写上一轮的回复缓冲区
+            → aeApiPoll(): epoll_wait 阻塞，等 fd 就绪
+            → readQueryFromClient(): 读数据到 querybuf
+            → processInputBuffer(): 解析 RESP 协议
+            → processCommand(): 查命令表、校验、执行
+            → setCommand(): 写入键值
+            → addReply(): 结果放入输出缓冲区
+            → (下一轮 beforesleep 或可写事件) → sendReplyToClient(): write 出去
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span>CONFIG<span class="w"> </span>SET<span class="w"> </span>slowlog-log-slower-than<span class="w"> </span><span class="m">10000</span><span class="w">   </span><span class="c1"># 记录超过 10ms 的命令</span>
+SLOWLOG<span class="w"> </span>GET<span class="w"> </span><span class="m">20</span><span class="w">                              </span><span class="c1"># 查看最近 20 条慢命令</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span>LATENCY<span class="w"> </span>DOCTOR<span class="w">    </span><span class="c1"># Redis 自带的延迟诊断工具</span>
+INFO<span class="w"> </span>commandstats<span class="w"> </span><span class="c1"># 各命令的调用次数和总耗时</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span>redis-cli<span class="w"> </span>--bigkeys<span class="w">        </span><span class="c1"># 采样扫描大 key</span>
+MEMORY<span class="w"> </span>USAGE<span class="w"> </span>key<span class="w">           </span><span class="c1"># 查看单个 key 的内存占用</span>
+</pre></div>
+</section><section style="width:fit-content;max-width:1140px;background:#272822;border:1px solid #3d4037;border-radius:10px;padding:16px 20px;margin:0 0 22px;overflow:hidden;"><div class="highlight"><pre><span></span><span class="c1"># 把 Redis 进程绑定到 CPU 0 和 1</span>
+taskset<span class="w"> </span>-cp<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="k">$(</span>pidof<span class="w"> </span>redis-server<span class="k">)</span>
+</pre></div>
+</section>
+</body></html>

@@ -1,0 +1,323 @@
+# Java 常用中间件源码深挖系列 · 构建说明
+
+本目录存放系列文章及其配图。总纲见 [00-系列总纲.md](./00-系列总纲.md)，全系列索引入口见 [00-索引.html](./00-索引.html)（每个子系列只挂索引页）。
+
+**GitHub 仓库**：<https://github.com/kennethfan/java-middleware-series> ｜ **GitHub Pages**：<https://kennethfan.github.io/java-middleware-series/>（入口 `index.html` 跳转到全局索引；根目录含 `.nojekyll` 以静态方式托管）。
+
+---
+
+## 目录结构
+
+```
+java-middleware-series/
+├── 00-系列总纲.md
+└── redis/
+    ├── 01-单线程模型.md            # 成品（代码块已转图片引用）
+    ├── 01-单线程模型.src.md        # 源稿（保留代码块，用于重建截图）
+    ├── 01-单线程模型.html          # 公众号适配成品
+    ├── 01-单线程模型-figs/         # ← 本篇独立目录
+    │   ├── code-1..N.png           # 代码截图
+    │   ├── fig1-xxx.png            # 内容配图
+    │   ├── web/*.jpg               # 压缩版（HTML 引用）
+    │   └── r1-cover-*.png          # 封面 1880×800 + 1080×460
+    ├── build_r1_html.py            # Markdown → HTML
+    └── gen_r1_cover.py             # 封面生成
+```
+
+**每篇文章使用自己独立的 `<篇目>-figs/` 目录**，互不干扰。
+
+---
+
+## 双文件约定（重要）
+
+每篇有两个 Markdown：
+
+| 文件 | 内容 | 用途 |
+|---|---|---|
+| `<篇目>.src.md` | **保留代码块原文** | 唯一可信源，用于重建一切产物 |
+| `<篇目>.md` | 代码块已替换为 `![代码 N](...)` | 对外发布、构建 HTML |
+
+**为什么需要两个？**
+
+代码截图必须从「含代码块的原文」生成。一旦成品里的代码块被替换成图片引用，就无法再从成品重建截图——只能改 `.src.md`，再重新走一遍流程。
+
+> 历史教训：曾直接在成品上补写新章节并重跑截图，脚本只抽到新增的 1 个代码块，又从 `code-1.png` 开始编号，**覆盖了原有的第一张图**，导致正文配图错位。
+
+---
+
+## 一键重建代码截图
+
+```bash
+cd java-middleware-series/redis
+python3 build_redis_code.py 02-SDS与编码转换
+```
+
+脚本流程（幂等，每次全量重生成）：
+
+1. 从 `<篇目>.src.md` 抽取代码块（缺失时回退到 `.md`）
+2. **先清空本篇 `figs/code-*.png`** —— 杜绝新旧批次混编
+3. Pygments（Monokai）渲染 → 临时 HTML（放在 `/tmp`，避开中文路径问题）
+4. `jet-hub-shots.js` 截图 → `code-1..N.png`（2x）
+5. 校验张数、编号连续性、单图尺寸，异常直接退出
+
+输出示例：
+
+```
+[1/5] 源稿 02-SDS与编码转换.src.md，代码块 21 个
+[3/5] 已清理旧截图 21 张
+[4/5] 截图完成：21 张
+[5/5] 校验通过：21 张，编号 1..21
+```
+
+---
+
+## 内容配图（手机端规范）
+
+除**代码截图**和**封面图**外，所有内容配图 / 知识地图都必须按微信公众号手机端可读性设计：
+
+- **逻辑画布宽 560px，竖排单栏**（避免三栏并排），手机正文宽约 343–390px 时正文仍约 12–13px
+- 正文 18–20px、小节标题 21px、主标题 25–30px；行距 27px 左右
+- Chrome 以 **2x** 渲染（1120px 宽），再缩到 **1080px 宽**；同时输出 PNG 与 `web/*.jpg`
+- 模板：`mobile_fig.py`（`header` / `section` / `card` / `step` / `rows_card` / `knowledge_map` / `footer_box` / `render`）
+- 代码截图保持原宽幅、不放大、不折行；封面图保持 1080×460 原样
+- **2026-12-22 已全部重做**：Redis 16 张、Kafka 11 张、RocketMQ 10 张、MySQL 13 张（含 4 个索引页）、ES 2 张，共 52 张内容图均为 560px 竖排单栏；旧版 1080 逻辑宽内容图已无残留
+
+---
+
+## 写作 → 发布 完整流程
+
+```bash
+# 1. 写正文（含代码块），保存为 <篇目>.src.md
+
+# 2. 生成代码截图
+python3 build_redis_code.py <篇目>
+
+# 3. 把代码块替换为图片引用，产出 <篇目>.md
+python3 -c "
+import re
+from pathlib import Path
+s = Path('<篇目>.src.md').read_text(encoding='utf-8')
+n = 0
+def repl(m):
+    global n; n += 1
+    return f'![代码 {n}](<篇目>-figs/code-{n}.png)'
+Path('<篇目>.md').write_text(re.sub(r'\`\`\`\w*\n.*?\`\`\`', repl, s, flags=re.S), encoding='utf-8')
+"
+
+# 4. 生成内容配图（SVG → PNG → web JPG）
+#    注意：SVG 写到拼音/ASCII 临时路径再用 Chrome 渲染，中文路径会导致 ERR_FILE_NOT_FOUND
+
+# 5. 构建 HTML
+python3 build_rN_html.py
+
+# 6. 生成封面
+python3 gen_rN_cover.py
+```
+
+---
+
+## Redis 子系列进度
+
+| 篇 | 文件 | 字数 | 状态 |
+|---|---|---|---|
+| 索引 | `redis/00-索引.html` | 1179 | ✅ |
+| 导读 | `redis/00-导读.html` | 1964 | ✅ |
+| ① 单线程模型 | `redis/01-单线程模型.html` | 4021 | ✅ 核心 |
+| ② SDS 与编码 | `redis/02-SDS与编码转换.html` | 3470 | ✅ 核心 |
+| ③ dict 与 rehash | `redis/03-dict与rehash.html` | 3303 | ✅ 核心 |
+| ④ RDB 持久化 | `redis/05-RDB持久化.html` | 3325 | ✅ 核心 |
+| ⑤ Cluster 集群 | `redis/11-Cluster集群.html` | 3226 | ✅ 核心 |
+| R4 跳表与压缩列表 | `redis/04-跳表与压缩列表.html` | 3714 | ✅ 扩展 |
+| R6 AOF 持久化 | `redis/06-AOF持久化.html` | 2843 | ✅ 扩展 |
+| R7 过期删除与内存淘汰 | `redis/07-过期删除与内存淘汰.html` | 3382 | ✅ 扩展 |
+| R8 事务、Lua 与 Pipeline | `redis/08-事务Lua与Pipeline.html` | 2739 | ✅ 扩展 |
+| R9 主从复制 | `redis/09-主从复制.html` | 2839 | ✅ 扩展 |
+| R10 哨兵 Sentinel | `redis/10-哨兵Sentinel.html` | 2751 | ✅ 扩展 |
+| R12 Stream 与缓存 | `redis/12-Stream与缓存.html` | 3020 | ✅ 扩展 |
+
+**Redis 子系列 12 篇全部完成**（核心篇 5 + 扩展篇 7，含导读共 13 个文件），合计约 4.1 万中文字。
+
+---
+
+## Kafka 子系列进度
+
+| 篇 | 文件 | 字数 | 状态 |
+|---|---|---|---|
+| 索引 | `kafka/00-索引.html` | 1002 | ✅ |
+| K1 日志而不是队列 | `kafka/01-日志而不是队列.html` | 2969 | ✅ 核心 |
+| K2 稀疏索引与零拷贝 | `kafka/02-稀疏索引与零拷贝.html` | 2752 | ✅ 扩展 |
+| K3 Producer.send 的完整旅程 | `kafka/03-Producer.send的完整旅程.html` | 2708 | ✅ 核心 |
+| K4 幂等与事务生产者 | `kafka/04-幂等与事务生产者.html` | 2880 | ✅ 扩展 |
+| K5 消费者组与 rebalance | `kafka/05-消费者组与rebalance.html` | 2711 | ✅ 核心 |
+| K6 位移提交与消费语义 | `kafka/06-位移提交与消费语义.html` | 2788 | ✅ 扩展 |
+| K7 ISR、HW 与 Leader Epoch | `kafka/07-ISR与副本一致性.html` | 2678 | ✅ 核心 |
+| K8 Controller 与元数据管理 | `kafka/08-Controller与元数据管理.html` | 2722 | ✅ 扩展 |
+| K9 消费积压排查 | `kafka/09-消费积压排查.html` | 2739 | ✅ 核心 |
+| K10 调优与监控 | `kafka/10-调优与监控.html` | 2653 | ✅ 扩展 |
+
+**Kafka 子系列 10 篇全部完成**（核心篇 5 + 扩展篇 5，含索引共 11 个文件），合计约 2.8 万中文字。源码版本 Apache Kafka 3.7.0。
+
+---
+
+## RocketMQ 子系列进度
+
+| 篇 | 文件 | 字数 | 状态 |
+|---|---|---|---|
+| 索引 | `rocketmq/00-索引.html` | 1069 | ✅ |
+| RQ1 队列模型 | `rocketmq/01-队列模型.html` | 2710 | ✅ 核心 |
+| RQ2 CommitLog 与 ConsumeQueue | `rocketmq/02-CommitLog与ConsumeQueue.html` | 2695 | ✅ 核心 |
+| RQ3 生产者发送与路由 | `rocketmq/03-生产者发送与路由.html` | 2521 | ✅ 扩展 |
+| RQ4 Push 消费与长轮询 | `rocketmq/04-Push消费与长轮询.html` | 2442 | ✅ 扩展 |
+| RQ5 顺序与重试死信 | `rocketmq/05-顺序与重试死信.html` | 3042 | ✅ 扩展 |
+| RQ6 事务消息 | `rocketmq/06-事务消息.html` | 2802 | ✅ 核心 |
+| RQ7 延迟消息与定时 | `rocketmq/07-延迟消息与定时.html` | 2669 | ✅ 扩展 |
+| RQ8 NameServer 与高可用 | `rocketmq/08-NameServer与高可用.html` | 2776 | ✅ 核心 |
+| RQ9 Kafka vs RocketMQ | `rocketmq/09-Kafka与RocketMQ对比.html` | 2722 | ✅ 核心 |
+
+**RocketMQ 子系列 9 篇全部完成**（核心篇 5 + 扩展篇 4，含索引共 10 个文件），合计约 2.4 万中文字。源码版本 Apache RocketMQ 5.2.0。
+
+> 构建脚本：`cd rocketmq && python3 build_rocketmq_code.py <篇目>`；封面用橙色强调色（`gen_rq1_cover.py`）。
+> 注意：总纲里 RQ1 的源码锚点 `TopicMessageQueue` 在 5.2.0 中不存在，实际用 `MessageQueue`、`TopicConfig`、`QueueData`、`TopicPublishInfo`。
+
+---
+
+## MySQL 子系列进度
+
+| 篇 | 文件 | 字数 | 状态 |
+|---|---|---|---|
+| 索引 | `mysql/00-索引.html` | 1105 | ✅ |
+| M1 InnoDB 页结构 | `mysql/01-InnoDB页结构.html` | 2948 | ✅ 核心 |
+| M2 B+ 树与聚簇索引 | `mysql/02-B+树与聚簇索引.html` | 2867 | ✅ 核心 |
+| M3 change buffer 与 AHI | `mysql/03-changebuffer与AHI.html` | 2722 | ✅ 扩展 |
+| M4 一条 SQL 的执行全流程 | `mysql/04-SQL执行全流程.html` | 2772 | ✅ 核心 |
+| M5 优化器为什么选错索引 | `mysql/05-优化器为什么选错索引.html` | 2917 | ✅ 扩展 |
+| M6 索引失效十种场景 | `mysql/06-索引失效十种场景.html` | 3605 | ✅ 扩展 |
+| M7 三种日志各管什么 | `mysql/07-三种日志各管什么.html` | 2823 | ✅ 核心 |
+| M8 MVCC 与 ReadView | `mysql/08-MVCC与ReadView.html` | 2840 | ✅ 扩展 |
+| M9 锁体系 | `mysql/09-锁体系.html` | 2809 | ✅ 扩展 |
+| M10 next-key lock | `mysql/10-next-key-lock.html` | 2895 | ✅ 核心 |
+| M11 主从复制与读写分离 | `mysql/11-主从复制与读写分离.html` | 3278 | ✅ 扩展 |
+| M12 MGR 与分库分表 | `mysql/12-MGR与分库分表.html` | 4130 | ✅ 扩展 |
+
+**MySQL 子系列 12 篇全部完成**（核心篇 5 + 扩展篇 7，含索引共 13 个文件），合计约 3.7 万中文字。源码版本 MySQL 8.0.40。
+
+> 构建脚本：`cd mysql && python3 build_mysql_code.py <篇目>`；封面用青色强调色（`gen_m1_cover.py`）；源码用 `https://cdn.jsdelivr.net/gh/mysql/mysql-server@mysql-8.0.40/<path>` 拉取。
+> 注意：`rem/rec.h` 在 `storage/innobase/rem/` 而不是 `include/` 下；记录头常量用它，页头常量在 `page0types.h`。
+
+---
+
+## Elasticsearch 子系列进度
+
+| 篇 | 文件 | 字数 | 状态 |
+|---|---|---|---|
+| 索引 | `elasticsearch/00-索引.html` | 1006 | ✅ |
+| E1 倒排索引 | `elasticsearch/01-倒排索引.html` | 2767 | ✅ 核心 |
+| E2 分词器与 FST 词典 | `elasticsearch/02-分词器与FST词典.html` | 2726 | ✅ 扩展 |
+| E3 Postings 与 doc values | `elasticsearch/03-Postings与docvalues.html` | 2626 | ✅ 扩展 |
+| E4 segment 不可变与 merge 策略 | `elasticsearch/04-segment不可变与merge策略.html` | 3292 | ✅ 核心 |
+| E5 refresh、flush 与 translog | `elasticsearch/05-refresh-flush与translog.html` | 3195 | ✅ 核心 |
+| E6 query-then-fetch 与 BM25 | `elasticsearch/06-query-then-fetch与BM25.html` | 3457 | ✅ 核心 |
+| E7 聚合分析的内存代价 | `elasticsearch/07-聚合分析内存代价.html` | 2967 | ✅ 扩展 |
+| E8 分片路由与副本一致性 | `elasticsearch/08-分片路由与副本一致性.html` | 3563 | ✅ 扩展 |
+| E9 集群选主与脑裂防护 | `elasticsearch/09-集群选主与脑裂防护.html` | 3475 | ✅ 扩展 |
+| E10 深度分页、mapping 爆炸与调优 | `elasticsearch/10-深分页-mapping爆炸与调优.html` | 3789 | ✅ 核心 |
+
+**Elasticsearch 子系列：10/10 完成（核心 5/5、扩展 5/5，含索引共 11 个文件）**。源码版本 Elasticsearch 8.15.0 + Lucene 9.11.1。
+
+> 构建脚本：`cd elasticsearch && python3 build_es_code.py <篇目>`；封面用琥珀强调色（`gen_e1_cover.py`）；源码用 jsDelivr commit SHA 拉取：ES `@1a77947f34deddb41af25e6f0ddb8e830159c179`，Lucene `@0c087dfdd10e0f6f3f6faecc6af4415e671a9e69`（Lucene tag 带斜杠，jsDelivr 需用 commit SHA）。
+> 注意：总纲 E1 锚点 `InvertedIndex.java` 在 Lucene 9.11.1 不存在，实际用 `TermsEnum` / `PostingsEnum` / `Lucene99PostingsFormat` / `Lucene99PostingsWriter` / `FreqProxTermsWriter` / `FST`；`IndexWriter`、`TieredMergePolicy` 等都在 Lucene 仓库，不在 ES 仓库。
+> 内容配图：ES 全部 10 篇 + 索引页均已按手机端规范制作（`mobile_fig.py`，560px 逻辑宽竖排单栏）；旧系列（Redis/Kafka/RocketMQ/MySQL）也已全部重做（2026-12-22）。
+> 系列索引：`elasticsearch/00-索引.html`（10 篇总览 + 知识地图 + 源码对照 + 关键数字速查）；构建用 `build_es_index_html.py`、`gen_es_index_figs.py`、`gen_es_index_cover.py`。
+
+---
+
+## ZooKeeper 子系列进度
+
+| 篇 | 文件 | 字数 | 状态 |
+|---|---|---|---|
+| 索引 | `zookeeper/00-索引.html` | 1291 | ✅ |
+| Z1 注册中心与 CAP | `zookeeper/01-注册中心与CAP.html` | 3500 | ✅ 核心 |
+| Z2 ZNode 与节点类型 | `zookeeper/02-ZNode与节点类型.html` | 3287 | ✅ 核心 |
+| Z3 Watcher 机制 | `zookeeper/03-Watcher机制与惊群.html` | 3508 | ✅ 扩展 |
+| Z4 Zab 协议 | `zookeeper/04-Zab协议与崩溃恢复.html` | 3822 | ✅ 核心 |
+| Z5 Leader 选举 | `zookeeper/05-Leader选举-FastLeaderElection.html` | 3520 | ✅ 核心 |
+| Z6 分布式锁与选主 | `zookeeper/06-分布式锁与选主.html` | 3594 | ✅ 核心 |
+| Z7 ZK 运维 | `zookeeper/07-ZK运维-脑裂容量连接数.html` | 3962 | ✅ 扩展 |
+
+**ZooKeeper 子系列：7/7 完成（核心 5/5、扩展 2/2，含索引共 8 个文件）**。源码版本 ZooKeeper 3.9.7（tag `release-3.9.7`，commit `0cc8919035e246f6a6e3ebb4ef1df15c4243bce7`）。
+
+> 构建脚本：`cd zookeeper && python3 build_zk_code.py <篇目>`（支持 java/bash/properties，复用 `../jet-hub-shots.js`）；HTML 用 `build_z1_html.py`（绿色强调色 `#1f7a4d`），封面用 `gen_z1_cover.py`。
+> 源码拉取：jsDelivr `gh/apache/zookeeper@0cc8919035e246f6a6e3ebb4ef1df15c4243bce7/<path>`；注意 ZK 3.9.7 的 `ZooKeeperServer.DEFAULT_TICK_TIME=3000`（不是 2000），`initLimit`/`syncLimit` 无默认、必填；`QuorumPeerConfig` 的 `peerType` 默认 `PARTICIPANT`。
+> 内容配图：`gen_z1_figs.py`（绿色强调色 `#1f7a4d`），手机端 560px 竖排单栏；源码 `QuorumMaj`、`SessionTrackerImpl`、`DataTree`、`ZooKeeper.sync`、`ClientCnxn` 等已核对。
+> 新增 Z2：`DataTree.java`/`DataNode.java`/`PrepRequestProcessor.java`/`FinalRequestProcessor.java`/`EphemeralType.java`/`ContainerManager.java`/`ZooKeeper.java`/`CreateMode.java` 已核对；Z2 规格：3287 中文字、18 张代码图 + 1 张内容图、8 章。
+> 新增 Z3：`WatchManager.java`/`WatcherMode.java`/`DataTree.java`/`ServerWatcher.java`/`ServerCnxn.java`/`NIOServerCnxn.java`/`ClientCnxn.java`/`ZKWatchManager.java`/`ZKClientConfig.java`/`ZooKeeper.java`/`Watcher.java`/`AddWatchMode.java` 已核对；Z3 规格：3508 中文字、18 张代码图 + 1 张内容图、8 章。注意 3.9.7 通知带 zxid、发送前有 READ ACL 校验。
+> 新增 Z4：`Leader.java`/`LearnerHandler.java`/`Learner.java`/`Follower.java`/`FollowerZooKeeperServer.java`/`LeaderZooKeeperServer.java`/`ProposalRequestProcessor.java`/`SendAckRequestProcessor.java`/`FollowerRequestProcessor.java`/`SyncedLearnerTracker.java`/`CommitProcessor.java`/`SyncRequestProcessor.java`/`ZooKeeperServer.java`/`ZKDatabase.java`/`FileTxnSnapLog.java`/`ZxidUtils.java`/`QuorumPeer.java`/`QuorumPeerConfig.java`/`zookeeper.jute` 已核对；Z4 规格：3822 中文字、20 张代码图 + 1 张内容图、8 章。要点：ZXID=epoch<<32|counter、先 fsync 再 ACK、overhang 与 DIFF/TRUNC/SNAP、`NEWLEADER`/`UPTODATE` 屏障。
+> 新增 Z5：`FastLeaderElection.java`/`QuorumCnxManager.java`/`QuorumPeer.java`/`QuorumPeerConfig.java`/`Vote.java`/`QuorumMaj.java`/`SyncedLearnerTracker.java`/`Election.java` 已核对；Z5 规格：3520 中文字、17 张代码图 + 1 张内容图、8 章。重要修正：3.9.7 已无 `LeaderElection.java`，`electionAlg` 只支持 3；`finalizeWait=200ms`、`notTimeout` 200ms→60s；`(peerEpoch, zxid, sid)` 比较；`QuorumCnxManager` sid 大者连小者。
+> 新增 Z6：`zookeeper-recipes-lock` 的 `WriteLock.java`/`ZNodeName.java`/`ProtocolSupport.java`/`LockListener.java`、`zookeeper-recipes-election` 的 `LeaderElectionSupport.java`/`LeaderOffer.java`/`LeaderElectionAware.java` 已核对；Z6 规格：3594 中文字、17 张代码图 + 1 张内容图、8 章。要点：3.9.7 lock recipe 仅有 `WriteLock`（无 ReadLock）；EPHEMERAL_SEQUENTIAL + 排序 + 前驱 exists + 一次性 watch；`exists` 返回 null 时 `WriteLock` 无 watch 返回 false；LeaderElectionSupport `n_` 前缀与 `FAILED` 状态；生产用 Curator + fencing。
+> 新增 Z7：`QuorumPeerConfig.java`/`ZooKeeperServer.java`/`ServerCnxnFactory.java`/`NIOServerCnxnFactory.java`/`SyncRequestProcessor.java`/`FileTxnLog.java`/`FilePadding.java`/`PurgeTxnLog.java`/`FourLetterCommands.java`/`AdminServerFactory.java`/`JettyAdminServer.java`/`JvmPauseMonitor.java`/`BinaryInputArchive.java`/`Request.java`/`ServerCnxn.java` 与 `zookeeperAdmin.md` 已核对；Z7 规格：3962 中文字、16 张代码图 + 1 张内容图、8 章。要点：`forceSync=yes`；`maxClientCnxns=60`/IP、`maxCnxns=0` 不限；`globalOutstandingLimit=1000`；3.9.7 `multiRead.maxOps=1000`/`maxResponseBytes=64MB`；`jute.maxbuffer=0xfffff` 只能 `-D` 且两端一致；`snapCount=100000`、`snapSizeLimitInKb=4GB`、`preAllocSize=64MB`、`autopurge` 默认关/保留 3；4lw 默认仅 `srvr`(+`isro`)；AdminServer 默认 0.0.0.0:8080 需 `admin.enableServer=false`；`jvm.pause.monitor` 默认 false；`zoo.cfg` 未识别键→`zookeeper.<key>`。
+> 顺带修正 Z4：`zookeeper.maxBatchSize` 默认值应为 1000（原表误写 0）；Z4/Z5 表格中代码内 `\|` 改为不含竖线的表述，避免 HTML 表格被竖线拆列，两个 HTML 已重建。
+> 系列索引：`zookeeper/00-索引.html`（7 篇总览 + 手机版知识地图 + 源码对照 + 关键数字/易错点速查）；构建用 `build_zk_index_html.py`、`gen_zk_index_figs.py`、`gen_zk_index_cover.py`，配图 `zookeeper/00-索引-figs/fig1-map.png`（web JPG）。
+
+---
+
+## HBase 子系列进度
+
+> 插入位置：ZooKeeper 之后、Nacos 之前（总纲 子系列七）。
+
+| 篇 | 文件 | 字数 | 状态 |
+|---|---|---|---|
+| H1 三层骨架 | `hbase/01-三层骨架.html` | 4619 | ✅ 核心 |
+| H2 写入路径 | `hbase/02-写入路径WAL与MemStore.html` | 4297 | ✅ 核心 |
+| H3 读取路径 | `hbase/03-读取路径与BlockCache.html` | 4381 | ✅ 核心 |
+| H4 合并与分裂 | `hbase/04-Compaction与Region分裂.html` | 5567 | ✅ 核心 |
+| H5 高可用恢复 | `hbase/05-高可用与WAL恢复.html` | 5330 | ✅ 核心 |
+| H6 MVCC 并发 | `hbase/06-MVCC与并发读写.html` | 5675 | ✅ 扩展 |
+| H7 RowKey 与索引 | `hbase/07-RowKey设计与二级索引.html` | 6241 | ✅ 扩展 |
+| H8 运维与调优 | `hbase/08-HBase运维与调优.html` | 4683 | ✅ 扩展 |
+| 索引 | `hbase/00-索引.html` | 2326 | ✅ |
+
+**HBase 子系列：8/8（核心 5/5、扩展 3/3），系列索引已完成**。源码版本 Apache HBase **2.6.7**（tag `rel/2.6.7`，commit `a1fad67ad9df4e81335b0524efbc7743fd6be811`）。
+
+> 源码拉取：jsDelivr `gh/apache/hbase@a1fad67ad9df4e81335b0524efbc7743fd6be811/<path>` 或 `@rel/2.6.7/<path>`（已验证 `HRegion.java`、`HRegionServer.java`、`HMaster.java`、`HStore.java`、`DefaultMemStore.java`、`WAL.java`、`WALSplitter.java`、`CompactSplit.java`、`ProcedureExecutor.java`、`ServerCrashProcedure.java`、`AssignmentManager.java`、`BucketCache.java` 等可访问）。WAL 接口在 `org/apache/hadoop/hbase/wal/WAL.java`（不在 `regionserver/wal`）；`AssignmentManager` 在 `master/assignment/`；`BucketCache` 在 `io/hfile/bucket/`。
+> 构建脚本：`cd hbase && python3 build_hbase_code.py <篇目>`（java/bash/properties）；HTML 用 `build_h1_html.py`～`build_h8_html.py`，封面用 `gen_h1_cover.py`～`gen_h8_cover.py`（橙色 `#c2410c`）；内容配图用 `gen_h1_figs.py`～`gen_h8_figs.py`（复用 `../mobile_fig.py`，560px 竖排单栏）。
+> 新增 H1：`HMaster.java`/`ActiveMasterManager.java`/`ServerManager.java`/`RegionServerTracker.java`/`HRegionServer.java`/`HRegion.java`/`HStore.java`/`RegionInfo.java`/`ZNodePaths.java`/`ZKWatcher.java`/`ZKConnectionRegistry.java` 与 `hbase-default.xml` 已核对；H1 规格：4619 中文字、23 张代码图 + 1 张内容图、8 章。
+> H1 要点：`HMaster extends HRegionServer`；RS 先 RPC `regionServerStartup` 拿 `ServerName`，再创建 `/hbase/rs/<sn>` 临时节点；Master 用 `/hbase/master` 临时节点选主（备主 `/hbase/backup-masters/<sn>`）；RS 节点消失 → `RegionServerTracker` → `ServerManager.expireServer` → `submitServerCrash`（SCP）；客户端默认 `ZKConnectionRegistry` 经 `/hbase/meta-region-server*` 找 meta 后直连 RS；默认 `hbase.rootdir` 为 `${hbase.tmp.dir}/hbase`、`hbase.cluster.distributed=false`、`zookeeper.session.timeout=90000`（ZK 端 `maxSessionTimeout` 可钳制）；2.6 的 `MasterRegion` 存 Region/Manager 状态，ZK 仍负责选举/RS 名单/meta 引导。
+> 新增 H2：`HRegion.java`/`HStore.java`/`RSRpcServices.java`/`MemStoreFlusher.java`/`DefaultStoreFlusher.java`/`DefaultMemStore.java`/`AbstractMemStore.java`/`WAL.java`/`WALFactory.java`/`WALEdit.java`/`WALKeyImpl.java`/`AbstractFSWAL.java`/`FSHLog.java`/`FSWALEntry.java`/`Durability.java` 已核对；H2 规格：4297 中文字、26 张代码图 + 1 张内容图、8 章。
+> H2 要点：`HRegion.doMiniBatchMutate` 6 步（行锁→prepare→WALEdit→append+sync→MemStore→mvcc complete）；`WAL.appendData` 只分配 sequenceId + 入队、不同步，`HRegion.sync` 按 durability 分流；默认 `hbase.wal.hsync=false` → `SYNC_WAL`（hflush）；`hbase.wal.provider=default` → `AsyncFSWALProvider`（不支持回退 `FSHLogProvider`），meta 走独立 meta WAL；MemStore active/snapshot 双缓冲；触发线 128MB / 4× 阻塞 / RS 全局 40% 堆；flush 顺序 `START_FLUSH`（prepare 后 sync）→ 临时 HFile → commit → `COMMIT_FLUSH`（sync=true），失败写 `ABORT_FLUSH` 并 `DroppedSnapshotException` abort RS；WAL sync 超时默认 5 分钟。
+> 新增 H3：`HRegion.java`/`RegionScannerImpl.java`/`HStore.java`/`StoreScanner.java`/`StoreFileScanner.java`/`StoreFileReader.java`/`KeyValueHeap.java`/`RSRpcServices.java`/`HFileReaderImpl.java`/`HFileBlockIndex.java`/`CacheConfig.java`/`LruBlockCache.java`/`CombinedBlockCache.java`/`HFileBlock.java`/`BloomFilterFactory.java` 已核对；H3 规格：4381 中文字、19 张代码图 + 1 张内容图、8 章。
+> H3 要点：`Get` 也是 `new Scan(get)`，与 Scan 共用 `RegionScannerImpl`/`StoreScanner`/`KeyValueHeap`；`HStore.getScanners` 合并命中 key range 的 HFile、MemStore active/snapshot；`StoreScanner.selectScannersFrom` 先按 TTL/key range/Bloom 过滤 HFile，默认 Bloom 为 `ROW` 且仅点查 `Get` 生效（`ROWPREFIX_FIXED_LENGTH` 例外）；`StoreFileScanner` 跳过 seqId > readPt；HFile 用多级 block index 定位 data block，`BlockCacheKey` 查 block cache，默认 L1 `LruBlockCache` 0.4 堆（policy=LRU，priority 25/50/25），`BucketCache` 默认关、开启后 `CombinedBlockCache` 的 meta 放 L1、data 放 L2；index/Bloom 默认尽量缓存；大 Scan 设 `cacheBlocks=false`；`hbase.table.max.rowsize=1GB`、server/client scanner 结果上限 100MB/2MB、scanner lease 默认 60s。
+> 新增 H4：`HStore.java`/`CompactSplit.java`/`SplitRequest.java`/`HRegion.java`/`HRegionServer.java`/`CompactionConfiguration.java`/`RatioBasedCompactionPolicy.java`/`ExploringCompactionPolicy.java`/`SortedCompactionPolicy.java`/`DefaultStoreEngine.java`/`Compactor.java`/`RegionSplitPolicy.java`/`SteppingSplitPolicy.java`/`HRegionFileSystem.java`/`SplitTableRegionProcedure.java`/`MergeTableRegionsProcedure.java` 已核对；H4 规格：5567 中文字、19 张代码图 + 1 张内容图、8 章。
+> H4 要点：默认 compaction 策略是 `ExploringCompactionPolicy`（`DefaultStoreEngine`）；min 3/max 10/ratio 1.2/offpeak 5.0/min.size 128MB/major 7 天±50%/throttle 2.5GB；`Compactor.getScanType` 仅在 `request.isAllFiles()` 时用 `COMPACT_DROP_DELETES`，否则 `RETAIN`（major 目标不等于一定清 deletes）；compact 顺序：`.tmp` 写新 HFile → commit/replace → WAL compaction marker → 删旧；默认 split 策略 `SteppingSplitPolicy`：当前 RS 同表 1 个 Region 时阈值 `2×flush=256MB`，否则 `hbase.hregion.max.filesize=10GB`（jitter 0.25≈±12.5%），`overallfiles=false` 按最大 Store，`regionSplitLimit=1000`；Split 由 `SplitRequest` 发 `READY_TO_SPLIT`，Master `SplitTableRegionProcedure` 关父→子目录 Reference→maxSeqId→Meta→开子；Merge 由 `MergeTableRegionsProcedure` 检查同表/相邻或重叠/在线/默认副本/merge switch/快照/merge qualifier→关闭→`Reference.createTopReference`→Meta→开 merged；两者不复制 HFile，引用靠后续 Compaction 实体化/清理；Normalizer 表级默认关、`merge.enabled=true`、阈值 ≥3 Region/≥3 天/≥1MB/≤100。
+> 新增 H5：`HMaster.java`/`ServerManager.java`/`SplitWALManager.java`/`ServerCrashProcedure.java`/`SplitWALProcedure.java`/`SplitWALRemoteProcedure.java`/`RegionProcedureStore.java`/`MasterRegion.java`/`MasterRegionFactory.java`/`ProcedureExecutor.java`/`Procedure.java`/`WALSplitter.java`/`WALSplitUtil.java`/`HRegion.java`/`SplitLogWorker.java`/`SplitWALCallable.java`/`AssignmentManager.java`/`RegionStateStore.java` 已核对；H5 规格：5330 中文字、17 张代码图 + 1 张内容图、8 章。
+> H5 要点：2.6.7 active Master 的 ProcedureStore 是 `RegionProcedureStore`（`MasterRegion` 的 `master:store`/`MasterData`，`proc:d` 列存 Procedure protobuf，删除先写空值、`cleanup()` 再删以保留 max procId），旧 `MasterProcWALs`/`WALProcedureStore` 目录由 `tryMigrate` 自动迁移；新主打开 MasterRegion 时死主 WAL 目录被标 `-dead`、`recoverFileLease` 后 rename 到 `recovered.wals` 并回放，随后 `RegionProcedureStore.load` → `ProcedureTree.build` → `ProcedureExecutor.init/loadProcedures` 恢复状态、锁与 rollback 栈，worker 稍后由 `startProcedureExecutor/startWorkers` 启动；默认 `hbase.master.procedure.threads=max(cpu/4,16)`、`hbase.procedure.abort.on.corruption=false`、`hbase.master.scp.retain.assignment=false`；RS 崩溃：`/hbase/rs` 消失 → `ServerManager.expireServer` → `submitServerCrash`（splitWal=true）→ `ServerCrashProcedure`：带 meta 先 `SPLIT_META_LOGS`/`ASSIGN_META`，普通分支 `GET_REGIONS → markRegionsAsCrashed → SPLIT_LOGS → DELETE_SPLIT_WALS_DIR → ASSIGN → CLAIM_REPLICATION_QUEUES → FINISH`，非 meta 在 `waitMetaLoaded` 处 yield；默认 `hbase.split.wal.zk.coordinated=false`（ZK 版 deprecated），`SplitWALManager` 为每个 WAL 建 `SplitWALProcedure`（worker=在线RS×`hbase.regionserver.wal.max.splitters`，默认 2/RS），`ACQUIRE → DISPATCH → RELEASE`，派到活 RS 的 `SplitWALRemoteProcedure` → `SplitWALCallable` → `SplitLogWorker.splitLog` → `WALSplitter`；`WALSplitter` 跳过 replication marker/已删 Region/`lastFlushedSequenceId >= entry.seqId`/不需要的 meta marker，默认 `hbase.wal.split.to.hfile=false` 写 `<regionDir>/recovered.edits/<19位seqId>`（`WALSplitUtil`）；`HRegion.initializeRegionInternals` → `replayRecoveredEditsIfAny` 只重放 `key.seqId > store maxSeqId`、`restoreEdit` 写 MemStore、按 flush 阈值 flush、完成后删/归档 recovered edits、`mvcc.advanceTo(maxSeqId)`。
+> 新增 H6：`MultiVersionConcurrencyControl.java`/`HRegion.java`/`RegionScannerImpl.java`/`StoreScanner.java`/`StoreFileScanner.java`/`SegmentScanner.java`/`DefaultMemStore.java`/`AbstractMemStore.java`/`MutableSegment.java`/`ImmutableSegment.java`/`Segment.java`/`HStore.java`/`Compactor.java`/`ReadPointCalculationLock.java`/`WALUtil.java`/`Query.java`/`IsolationLevel.java` 已核对；H6 规格：5675 中文字、20 张代码图 + 1 张内容图、8 章。
+> H6 要点：每个 Region 一个 `MultiVersionConcurrencyControl`（`writePoint`/`readPoint`/`writeQueue`/`WriteEntry`）；写 `begin()` 递增 `writePoint` 入队，WAL `FSWALEntry.stampRegionSequenceId` 把 writeNumber 盖章为 Cell seqId；`complete` 只按队列连续前缀推进 readPoint（队头未完成会阻塞后面写可见，`completeAndWait` 等 `waitForRead`，每 10ms 检查、每 100 次打 `STUCK for`），成功路径 `completeAndWait`、marker/异常 `complete`（`HRegion.doMiniBatchMutate` finally、`WALUtil.doFullMarkerAppendTransaction`）；`advanceTo` 仅在无在途写（readPoint==writePoint）时可用于 replay/flush/recovery；读侧 `RegionScannerImpl` 构造时固定 readPt（显式 mvccReadPoint>0 / nonce / `region.getReadPoint(isolation)`；默认 `READ_COMMITTED`，`READ_UNCOMMITTED` 返回 `Long.MAX_VALUE` 绕过过滤），并注册进 `scannerReadPoints`；底层 `StoreFileScanner.skipKVsNewerThanReadpoint`、`SegmentScanner.updateCurrent` 跳过 `seqId > readPt`；`DefaultMemStore.getScanners` 合并 active+snapshot；`HRegion.getSmallestReadPoint=min(mvcc.readPoint, 所有开放 scanner readPt)`，供 `HStore.upsert`/`MutableSegment.upsert`（maxVersions=1 delta 只删 `Put` 且 seqId<=readpoint、至少留一版）与 `Compactor`（smallestReadPoint + minSeqIdToKeep/cleanSeqId）保护长扫描读版本；flush 的 `getNextSequenceId` 走 `mvcc.begin+completeAndWait`，marker 走 `WALKeyImpl(mvcc)`→append/sync→`complete`，`StoreScanner.reopenAfterFlush` 重开 scanners 仍用同一 readPt，replay flush 才 `mvcc.advanceTo(flushSeq)`；`hbase.region.readpoints.read.write.lock.enable` 默认 false（单锁），`hbase.client.scanner.caching` 默认 2147483647、`max.result.size` 2MB、`timeout.period` 60000。
+> 新增 H7：`HConstants.java`/`Mutation.java`/`MutableRegionInfo.java`/`HRegion.java`/`HRegionLocator.java`/`RegionLocator.java`/`HBaseAdmin.java`/`HMaster.java`/`ModifyRegionUtils.java`/`CreateTableProcedure.java`/`Scan.java`/`ClientUtil.java`/`PrefixFilter.java`/`RSRpcServices.java`/`RegionObserver.java`/`RegionCoprocessor.java`/`CoprocessorHost.java`/`RegionCoprocessorHost.java`/`Bytes.java` 已核对；H7 规格：6241 中文字、21 张代码图 + 1 张内容图、8 章。
+> H7 要点：RowKey 是 `byte[]`，`HConstants.MAX_ROW_LENGTH=Short.MAX_VALUE=32767`；`Mutation.checkRow` 拒绝 null/空/超长；RowKey 按无符号字节序（`Bytes.compareTo`/`CellComparatorImpl`），Region 区间 start 含/end 不含（`MutableRegionInfo.containsRange/containsRow`、`HRegion.rowIsInRange`）；`HRegionLocator.getRegionLocation` 走 `connection.locateRegion`，`RegionLocator.getStartEndKeys` 导出边界；预分区 `Admin.createTable(desc, byte[][] splitKeys)` → `HBaseAdmin.createTableAsync` 校验排序/空/重复 → `RequestConverter` → `HMaster.createTable` → `ModifyRegionUtils.createRegionInfos`（N 个 splitKey → N+1 个 RegionInfo，首 start null/末 end null）→ `CreateTableProcedure`，`waitForAllRegionsOnline` 等 `(N+1)*regionReplication`；Range 重载要求 numRegions≥3，`Bytes.split(start,end,numRegions-3)`；预分区不改变单调 RowKey 尾部热点；前缀 Scan 用 `Scan.setStartStopRowForPrefixScan`（`setRowPrefixFilter` 2.5 起 deprecated），stop 由 `ClientUtil.calculateTheClosestNextRowKeyForPrefix` 按无符号 +1 处理 0xFF；`PrefixFilter` 是 Filter 层；HBase 2.6.7 核心无原生二级索引；索引表非唯一 key 建议 `salt+indexValue+mainRowKey`、唯一索引需 CAS/判重，查询先扫索引再 BatchGet 主表；CP SPI：`RegionCoprocessor.getRegionObserver()` 返回 `RegionObserver`（2.6.7 为 default 接口，不再依赖 BaseRegionObserver 基类）；`RegionCoprocessorHost` 加载 `hbase.coprocessor.region.classes`/`hbase.coprocessor.user.region.classes`/表级 CP，默认 `hbase.coprocessor.enabled=true`/`user.enabled=true`/`abortonerror=true`；写 hook 在 `HRegion.callPreMutateCPHook`（prePut/preDelete 可 bypass，早于 WAL/MemStore），`preBatchMutate` 在 row lock 后、`postBatchMutate` 在 `completeMiniBatchOperations` 完成 MVCC 前；`RSRpcServices.scan` 调 `preScannerOpen`/`postScannerOpen`；bulk load 不走 prePut，只有 `preBulkLoadHFile`/`postBulkLoadHFile` 等文件级 hook；主表与索引表无跨表事务，需幂等/对账/重建，`isTableAvailable(tableName, splitKeys)` 2.0 起 deprecated。
+> 新增 H8：`HRegionServer.java`/`HeapMemoryManager.java`/`MemStoreFlusher.java`/`HRegion.java`/`HStore.java`/`BlockCacheFactory.java`/`LruBlockCache.java`/`BucketCache.java`/`hbase-default.xml` 已核对；H8 规格：4683 中文字、17 张代码图 + 1 张内容图、8 章。
+> H8 要点：内存预算 `global.memstore.size=0.4`、`hfile.block.cache.size=0.4`、`hfile.block.cache.policy=LRU`，`HRegionServer` 构造先 `MemorySizeUtil.validateRegionServerHeapMemoryAllocation` 再创建 BlockCache/`HeapMemoryManager`；`HeapMemoryManager` 的 min/max range 默认等于当前比例时 `tuningEnabled=false`，默认 tuner `DefaultHeapMemoryTuner`/周期 60000ms，`tune()` 调 `blockCache.setMaxSize` 与 `memStoreFlusher.setGlobalMemStoreLimit` 且校验 `memstore+cache+minFreeHeap<=1`；`HRegion` 默认 `optionalcacheflushinterval=3600000ms`、`flush.per.changes=30000000`、`memstore.flush.size=128MB`、`block.multiplier=4`；`MemStoreFlusher` 默认 `flusher.count=2`、`blockingStoreFiles=16`、`blockingWaitTime=90000`（meta 豁免延迟 Flush），`reclaimMemStoreMemory` 高于全局高水位时在 `blockSignal` 上阻塞写并唤醒 Flush；BlockCacheFactory 2.6.7 L1 支持 LRU/IndexOnlyLRU/TinyLFU/AdaptiveLRU（默认 LRU），BucketCache 默认关（需 ioengine+size，size<=0 抛 IllegalStateException），HBase 2.0+ 仅 combined（combinedcache.enabled=false 仅告警）；Lru 默认 25/50/25、min .95/accept .99/hard 1.2；Compaction 吞吐目标 50–100MB/s、blockingStoreFiles 16、major 7d±50%、SteppingSplitPolicy/max.filesize 10GB（H4）；RPC `handler.count=30`、callqueue factor .1/read+scan ratio 0、`rpc.timeout=60000`、`operation.timeout=1200000`、`retries=15/pause=100`、`scanner.caching=2147483647`、`max.result.size=2MB`、`timeout.period=60000`、`zookeeper.session.timeout=90000`；HBase 子系列 8 篇（核心 5/5、扩展 3/3）全部完成。
+> 系列索引：`hbase/00-索引.html`（8 篇总览 + 手机版知识地图 + 源码对照 + 关键数字/易错点速查）；构建用 `build_hbase_index_html.py`、`gen_hbase_index_figs.py`、`gen_hbase_index_cover.py`，配图 `hbase/00-索引-figs/fig1-map.png`（web JPG），封面 `hindex-cover-1798005935-1080.png`；HBase 子系列 8/8（核心 5/5、扩展 3/3）全部完成。
+
+> 构建脚本：`cd kafka && python3 build_kafka_code.py <篇目>`（支持 java/scala/properties/bash 代码块）；HTML/封面脚本为 `build_k1_html.py`、`gen_k1_cover.py`，每篇复制一份改路径即可。
+
+---
+
+## 已知坑位
+
+| 坑 | 现象 | 解法 |
+|---|---|---|
+| **截图覆盖** | 补写章节后重跑，`code-1.png` 被新内容替换 | 用 `build_redis_code.py`，它先清空再全量生成 |
+| **中文路径渲染** | Chrome 打开中文名 SVG 报 `ERR_FILE_NOT_FOUND` | SVG 先复制到 `/tmp/xxx.svg` 再渲染 |
+| **封面中文方块** | Menlo 字体把中文渲染成 □□ | 中文用 `PingFang`/`STHeiti`，代码用 Menlo，分段测量宽度拼接 |
+| **副标题反引号** | 副标题里的 `` `code` `` 显示成字面量 | 构建脚本对 subtitle 也要走 `inline()` |
+| **图片 base64 膨胀** | HTML 涨到 1.6MB，编辑器卡顿 | 图片一律用相对路径文件引用，配图压缩为 1080px JPG |
+
+---
+
+## 规范速查
+
+- 每篇 8 章：开篇钩子 → 背景 → 数据结构 → 流程走读 → 设计取舍 → 生产视角 → 横向对比/面试 → 写在最后
+- 篇幅 3500–7000 中文字
+- 配图 3–5 张 + 代码全部转图
+- HTML 中 base64 必须为 0、`<pre>` 必须为 0
+- 敏感词（如特定厂商名）需脱敏，用「VMP 防护」等中性表述
