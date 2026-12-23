@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""生成 A5 内容配图（手机版）：Apollo 权限、审计与 OpenAPI。"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
+                        section, step, svg)
+
+BASE = Path(__file__).resolve().parent
+FIG_DIR = BASE / "05-权限审计与开放平台-figs"
+APOLLO = "#c2410c"
+
+
+def fig1():
+    b, y = header("图 1 · Apollo 权限、审计与 OpenAPI", "权限模型 · 双身份 · 三套审计 · 两套凭据",
+                  ["User/Consumer 共享 RBAC；superAdmin 配置列表（SQL 种子 apollo）",
+                   "OpenAPI=ConsumerToken；Config Service=AccessKey 签名"])
+    y = section(b, y, "① 权限模型：Permission + Role", APOLLO)
+    y = step(b, y, "Permission", "PermissionType + TargetId；共 9 个权限点", APOLLO)
+    y = step(b, y, "Role 关联", "Role + RolePermission；UserRole / ConsumerRole", APOLLO)
+    y = step(b, y, "角色名/目标", "RoleType+appId+ns(+env) / +appId+env+cluster", APOLLO)
+    y = step(b, y, "修改/发布命中", "namespace(env无关/env)/cluster；三候选任一", APOLLO)
+    y = step(b, y, "superAdmin", "Portal 配置列表；SQL 种子 apollo；直接放行", APOLLO, arrow_next=False)
+
+    y = section(b, y, "② 判定与开关", TEAL)
+    y = step(b, y, "AbstractPermissionValidator", "三选一；Assign/Create target appId", TEAL)
+    y = step(b, y, "UserPermissionValidator", "appAdmin；private ns switch=true 要 CreateNamespace", TEAL)
+    y = step(b, y, "UnifiedPermissionValidator", "UserTypeResolver 设 USER/CONSUMER；委托", TEAL)
+    y = step(b, y, "PortalConfig 开关", "createApp/manageMaster 默认 false；privateNs=true", TEAL, arrow_next=False)
+
+    y = section(b, y, "③ OpenAPI：ConsumerToken 与过滤链", AMBER)
+    y = step(b, y, "双路径身份", "Portal 会话 USER（-99 跳过 token）/ Consumer CONSUMER", AMBER)
+    y = step(b, y, "ConsumerToken", "sha256(appId|yyyyMMddHHmmss|salt)；默认 2099-01-01", AMBER)
+    y = step(b, y, "ConsumerAuthenticationFilter", "Authorization 原始 token；401/429；rateLimit 0 不限", AMBER)
+    y = step(b, y, "Consumer 权限", "有 CreateNamespace 可改/发该 app；无 superAdmin", AMBER)
+    y = step(b, y, "ConsumerAudit", "非 GET 异步；队列 10000 / 批100每5s", AMBER)
+    y = step(b, y, "读接口边界", "很多 GET 无 per-app @PreAuthorize；网关补充", AMBER, arrow_next=False)
+
+    y = section(b, y, "④ 审计与 AccessKey", PURPLE)
+    y = step(b, y, "旧 Audit", "AuditService：EntityName/Id/Op INSERT/UPDATE/DELETE", PURPLE)
+    y = step(b, y, "apollo-audit", "框架 false；Portal 包 true；@ApolloAuditLog", PURPLE)
+    y = step(b, y, "AuditLog", "Trace/Span/Operator/OpType；查询仅 superAdmin", PURPLE)
+    y = step(b, y, "数据影响", "AuditLogDataInfluence 字段/old/new；HTTP 注入 trace", PURPLE)
+    y = step(b, y, "AccessKey", "AppId/Secret/Mode；上限 5；仅 appAdmin 管理", PURPLE)
+    y = step(b, y, "签名校验", "Timestamp+HMAC-SHA1；60s；FILTER 强制/OBSERVER 观察", PURPLE, arrow_next=False)
+
+    y = section(b, y, "⑤ 默认值与边界", APOLLO)
+    y = card(b, y, [
+        "superAdmin SQL 种子 apollo；9 PermissionType",
+        "createApp/manageMaster 默认 false；privateNs=true",
+        "ConsumerToken salt SQL 种子 someSalt；必须改",
+        "Portal 会话可调 OpenAPI；无 token 时走 USER 权限",
+        "审计 Portal 包默认开；查询仅超管；ConsumerAudit 有损",
+        "AccessKey secret 32hex 明文；先禁后删",
+        "GHSA-v8jm 路径规范化在 2.5.3",
+        "下一篇 A6：高可用与多机房部署",
+    ], color=APOLLO)
+    return svg(y + 20, b)
+
+
+if __name__ == "__main__":
+    svg_path = Path("/tmp/apollo-a5-mobile.svg")
+    svg_path.write_text(fig1(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig1-rbac-audit-openapi.png", FIG_DIR / "web" / "fig1-rbac-audit-openapi.jpg")
