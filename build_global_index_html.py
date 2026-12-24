@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import re
 from pathlib import Path
 
@@ -36,7 +37,7 @@ SANS = ("-apple-system,BlinkMacSystemFont,'PingFang SC',"
 
 def code(s: str) -> str:
     return (f'<code style="font-family:{MONO};font-size:13px;background:{CODE_BG};'
-            f'color:{CODE_INK};padding:1px 5px;border-radius:4px;">{s}</code>')
+            f'color:{CODE_INK};padding:1px 5px;border-radius:4px;">{html_lib.escape(s, quote=False)}</code>')
 
 
 def file_ref(path: Path) -> str:
@@ -60,8 +61,8 @@ def inline(text: str) -> str:
     # 链接 [文字](url)：先转成占位符，避免后续裸 URL 规则二次包裹
     def keep_link(m: re.Match) -> str:
         stash.append(
-            f'<a href="{m.group(2)}" style="color:{ACCENT};text-decoration:none;'
-            f'border-bottom:1px solid #9ccfb7;">{m.group(1)}</a>')
+            f'<a href="{html_lib.escape(m.group(2), quote=True)}" style="color:{ACCENT};text-decoration:none;'
+            f'border-bottom:1px solid #9ccfb7;">{html_lib.escape(m.group(1), quote=False)}</a>')
         return f"\x00{len(stash)-1}\x00"
 
     text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", keep_link, text)
@@ -70,11 +71,14 @@ def inline(text: str) -> str:
     # 裸 URL 转链接（此时链接语法已被占位符换走，不会二次包裹）
     def keep_url(m: re.Match) -> str:
         stash.append(
-            f'<a href="{m.group(1)}" style="color:{ACCENT};text-decoration:none;'
-            f'border-bottom:1px solid #9ccfb7;">{m.group(1)}</a>')
+            f'<a href="{html_lib.escape(m.group(1), quote=True)}" style="color:{ACCENT};text-decoration:none;'
+            f'border-bottom:1px solid #9ccfb7;">{html_lib.escape(m.group(1), quote=False)}</a>')
         return f"\x00{len(stash)-1}\x00"
 
     text = re.sub(r"https?://[^\s<>()（）\[\]]+", keep_url, text)
+
+    # 转义剩余文本中的 HTML 字符（代码/链接已用占位符保护）
+    text = html_lib.escape(text, quote=False)
 
     # 粗体
     text = re.sub(r"\*\*(.+?)\*\*",
@@ -292,7 +296,7 @@ def convert(md: str) -> str:
     <span style="display:inline-block;font-size:12px;color:{ACCENT};border:1px solid #e0c39a;border-radius:999px;padding:3px 12px;letter-spacing:0.5px;margin-bottom:14px;">Java 中间件源码深挖 · 全局索引</span>
     <h1 style="font-size:24px;line-height:1.45;font-weight:700;letter-spacing:0.3px;margin:0 0 10px;color:{INK};">{title}</h1>
     <p style="margin:0 0 16px;color:{ACCENT};font-size:15px;font-weight:600;line-height:1.6;">{inline(subtitle)}</p>
-    <p style="margin:0;color:{FAINT};font-size:12px;">9/12 子系列 · 83/111 篇 · 31.1 万字 · 2026-12-23</p>
+    <p style="margin:0;color:{FAINT};font-size:12px;">11/12 子系列 · 99/111 篇 · 40.25 万字 · 2026-12-24</p>
   </section>
 
 {body}

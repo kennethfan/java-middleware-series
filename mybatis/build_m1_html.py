@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import re
 from pathlib import Path
 
@@ -36,7 +37,7 @@ SANS = ("-apple-system,BlinkMacSystemFont,'PingFang SC',"
 
 def code(s: str) -> str:
     return (f'<code style="font-family:{MONO};font-size:13px;background:{CODE_BG};'
-            f'color:{CODE_INK};padding:1px 5px;border-radius:4px;overflow-wrap:anywhere;word-break:break-word;">{s}</code>')
+            f'color:{CODE_INK};padding:1px 5px;border-radius:4px;overflow-wrap:anywhere;word-break:break-word;">{html_lib.escape(s, quote=False)}</code>')
 
 
 def file_ref(path: Path) -> str:
@@ -60,8 +61,8 @@ def inline(text: str) -> str:
     # 链接 [文字](url)：先转成占位符，避免后续裸 URL 规则二次包裹
     def keep_link(m: re.Match) -> str:
         stash.append(
-            f'<a href="{m.group(2)}" style="color:{ACCENT};text-decoration:none;'
-            f'border-bottom:1px solid #fecaca;">{m.group(1)}</a>')
+            f'<a href="{html_lib.escape(m.group(2), quote=True)}" style="color:{ACCENT};text-decoration:none;'
+            f'border-bottom:1px solid #fecaca;">{html_lib.escape(m.group(1), quote=False)}</a>')
         return f"\x00{len(stash)-1}\x00"
 
     text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", keep_link, text)
@@ -69,11 +70,14 @@ def inline(text: str) -> str:
     # 裸 URL 转链接（此时链接语法已被占位符换走，不会二次包裹）
     def keep_url(m: re.Match) -> str:
         stash.append(
-            f'<a href="{m.group(1)}" style="color:{ACCENT};text-decoration:none;'
-            f'border-bottom:1px solid #fecaca;">{m.group(1)}</a>')
+            f'<a href="{html_lib.escape(m.group(1), quote=True)}" style="color:{ACCENT};text-decoration:none;'
+            f'border-bottom:1px solid #fecaca;">{html_lib.escape(m.group(1), quote=False)}</a>')
         return f"\x00{len(stash)-1}\x00"
 
     text = re.sub(r"https?://[^\s<>()（）\[\]]+", keep_url, text)
+
+    # 转义剩余文本中的 HTML 字符（代码/链接已用占位符保护）
+    text = html_lib.escape(text, quote=False)
 
     # 粗体
     text = re.sub(r"\*\*(.+?)\*\*",
