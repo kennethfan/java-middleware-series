@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+                        rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "07-Apollo-vs-Nacos-figs"
@@ -63,7 +63,57 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一次配置发布到客户端生效：端到端对比",
+                  "发布到生效：Apollo vs Nacos 对比",
+                  ["通知只提示变更；内容由客户端回查/校验",
+                   "Apollo 用 304 判等；Nacos 校验 md5"])
+    y = section(b, y, "① Apollo 路径", APOLLO)
+    y = step(b, y, "发布 Release", "写 Release + ReleaseMessage（同事务，key=app+cluster+ns）", APOLLO)
+    y = step(b, y, "扫描消息", "每 Config Service 每 1s 扫表，批 500", APOLLO)
+    y = step(b, y, "长轮询", "DeferredResult 60s；命中 setResult / 超时 304", APOLLO)
+    y = step(b, y, "客户端回查", "/configs 带 releaseKey；304 保留，200 替换", APOLLO)
+    y = section(b, y, "② Nacos 路径", TEAL)
+    y = step(b, y, "发布 ConfigInfo", "写 DB + ConfigDataChangeEvent；Beta/Tag 写 gray", TEAL)
+    y = step(b, y, "节点 dump", "写本地盘 + JVM ConfigCache；失败靠全量/增量补齐", TEAL)
+    y = step(b, y, "gRPC 推送", "BatchListen 订阅；ConfigChangeNotify 通知", TEAL)
+    y = step(b, y, "客户端校验", "SDK 拉取/比对 md5；HTTP 长轮询回退", TEAL, arrow_next=False)
+    y = card(b, y, [
+        "共同点：最终一致；通知只提示变更、不携完整内容",
+        "Apollo：ReleaseMessage 扫描 → /configs 回查",
+        "Nacos：dump+ConfigCache → gRPC → SDK 校验 md5",
+    ], color=BLUE)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 一致性、HA 与灰度边界决策", "模型、灰度、权限与集群的边界",
+                  ["Raft 不等于配置全 CP；两者都最终一致",
+                   "两者都无内置百分比灰度与跨机房多活"])
+    y = section(b, y, "① 模型、灰度与治理边界", PURPLE)
+    y = rows_card(b, y, [
+        ("发布语义", "Apollo 整 Namespace 快照；Nacos 单 dataId 当前内容"),
+        ("灰度能力", "Apollo 分支发布/合并/回滚；Nacos Beta/Tag 独立表"),
+        ("百分比灰度", "两者均无内置；需网关/客户端/扩展"),
+        ("权限模型", "Apollo 多级 RBAC+ConsumerToken；Nacos AuthPlugin 默认关"),
+        ("审计能力", "Apollo 三套审计；Nacos 无同等 PortalDB 审计体系"),
+        ("迁移要点", "Release/灰度/RBAC 无等价物；需双发双订阅"),
+    ], color=PURPLE)
+    y = section(b, y, "② 一致性、HA 与选型边界", AMBER)
+    y = rows_card(b, y, [
+        ("Apollo 配置一致性", "DB+ReleaseMessage 扫描；无 Raft；同城共享 DB"),
+        ("Nacos 配置一致性", "默认外置 DB+dump+gRPC；embedded 才 config Raft"),
+        ("Nacos 临时实例", "Distro AP；同步 N-1；1s/5s/3s"),
+        ("Nacos 持久/元数据", "JRaft CP；write 最多等 10s"),
+        ("跨机房多活", "两者均无内建；Apollo 共享 DB / Nacos 外部复制"),
+        ("选型提示", "治理重→Apollo；注册+配置一体/轻量→Nacos"),
+    ], color=AMBER)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/apollo-a7-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-apollo-vs-nacos.png", FIG_DIR / "web" / "fig1-apollo-vs-nacos.jpg")
+    for name, fn in [("fig1-apollo-vs-nacos", fig1), ("fig2-publish-deliver-flow", fig2),
+                     ("fig3-boundaries", fig3)]:
+        svg_path = Path(f"/tmp/apollo-a7-mobile-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

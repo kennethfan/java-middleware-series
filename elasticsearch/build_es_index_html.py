@@ -292,7 +292,7 @@ def convert(md: str) -> str:
     <span style="display:inline-block;font-size:12px;color:{ACCENT};border:1px solid #e0c39a;border-radius:999px;padding:3px 12px;letter-spacing:0.5px;margin-bottom:14px;">Elasticsearch 源码深挖 · 系列索引</span>
     <h1 style="font-size:24px;line-height:1.45;font-weight:700;letter-spacing:0.3px;margin:0 0 10px;color:{INK};">{title}</h1>
     <p style="margin:0 0 16px;color:{ACCENT};font-size:15px;font-weight:600;line-height:1.6;">{inline(subtitle)}</p>
-    <p style="margin:0;color:{FAINT};font-size:12px;">10 篇 · 约 3.2 万字 · 2026-12-22</p>
+    <p style="margin:0;color:{FAINT};font-size:12px;">10 篇 · 约 4.61 万字 · 2026-12-22</p>
   </section>
 
 {body}

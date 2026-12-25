@@ -296,7 +296,7 @@ def convert(md: str) -> str:
     <span style="display:inline-block;font-size:12px;color:{ACCENT};border:1px solid #e0c39a;border-radius:999px;padding:3px 12px;letter-spacing:0.5px;margin-bottom:14px;">Java 中间件源码深挖 · 全局索引</span>
     <h1 style="font-size:24px;line-height:1.45;font-weight:700;letter-spacing:0.3px;margin:0 0 10px;color:{INK};">{title}</h1>
     <p style="margin:0 0 16px;color:{ACCENT};font-size:15px;font-weight:600;line-height:1.6;">{inline(subtitle)}</p>
-    <p style="margin:0;color:{FAINT};font-size:12px;">11/12 子系列 · 99/111 篇 · 40.25 万字 · 2026-12-24</p>
+    <p style="margin:0;color:{FAINT};font-size:12px;">11/12 子系列 · 99/111 篇 · 53.11 万字 · 2026-12-24</p>
   </section>
 
 {body}

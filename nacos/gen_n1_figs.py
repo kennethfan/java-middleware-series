@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""生成 N1 内容配图（手机版）：Nacos 三层模型的两套视角。"""
+"""生成 N1 内容配图（手机版）：Nacos 三层模型、字段环游与判定边界。"""
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+                        rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "01-三层模型-figs"
@@ -69,7 +69,75 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 实例字段环游",
+                  "API Instance → 服务端模型 → API 与快照",
+                  ["写：身份、发布面、管理面拆开存",
+                   "读：InstanceUtil 拼回 API，再落 ServiceInfo"])
+    y = section(b, y, "① 写入拆分：一次注册落到四类对象", NACOS)
+    y = step(b, y, "API Instance", "ip:port + 状态 + 配置 + metadata", NACOS)
+    y = step(b, y, "Service", "ns+group+name 定身份；ephemeral", NACOS)
+    y = step(b, y, "InstancePublishInfo", "ip/port/healthy/cluster/extendDatum", NACOS)
+    y = step(b, y, "InstanceMetadata", "weight/enabled/extendData（管理面）", NACOS)
+    y = step(b, y, "ServiceMetadata", "阈值/selector/clusters 健康配置", NACOS, arrow_next=False)
+
+    y = section(b, y, "② 读取回拼：先基础视图，再覆盖管理面", TEAL)
+    y = step(b, y, "parseToApiInstance", "ip/port/serviceName/cluster + healthy", TEAL)
+    y = step(b, y, "extendDatum 分支", "拆 instanceId/enabled/weight，余进 metadata", TEAL)
+    y = step(b, y, "updateInstanceMetadata", "用管理面覆盖 enabled/weight/extendData", TEAL)
+    y = step(b, y, "ServiceInfo 快照", "hosts + checksum + cacheMillis（无 ns）", TEAL, arrow_next=False)
+
+    y = section(b, y, "③ 读写的边界", AMBER)
+    y = card(b, y, [
+        "Service 身份只看 ns + group + name",
+        "InstancePublishInfo 相等不看 cluster",
+        "metadataId 才把 ip/port/cluster 拼在一起",
+        "API weight/enabled 有两个来源：发布面与管理面",
+        "ephemeral 来自 Service，不是实例健康状态",
+    ], color=AMBER)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 健康、启用、权重与兜底判定",
+                  "三个开关互不替代，validate 只看健康与权重",
+                  ["healthy：心跳/探活；enabled：人工摘流",
+                   "weight>0：参与路由；ephemeral：生命周期"])
+    y = section(b, y, "① 四个状态各管一件事", NACOS)
+    y = rows_card(b, y, [
+        ("healthy=false", "心跳/探活失败；正常路由不选，validate 不认"),
+        ("enabled=false", "人工摘流；路由过滤，但 validate 仍可能为真"),
+        ("weight<=0", "负载均衡跳过；validate 视为无效实例"),
+        ("ephemeral=false", "持久实例；不靠会话心跳，需显式删除"),
+    ], color=NACOS)
+
+    y = section(b, y, "② validate 的判定顺序", TEAL)
+    y = step(b, y, "allIPs == true?", "是 → 直接 true，不检查 hosts", TEAL)
+    y = step(b, y, "hosts 为空?", "是 → false，没有任何可判定节点", TEAL)
+    y = step(b, y, "存在 healthy && weight>0?", "是 → true；否则 false；不看 enabled", TEAL)
+    y = step(b, y, "结果的含义", "只表示快照有可用节点，不替代路由过滤", TEAL, arrow_next=False)
+
+    y = section(b, y, "③ 缓存与身份边界", AMBER)
+    y = card(b, y, [
+        "cacheMillis=1000；lastRefTime 超时即过期",
+        "key = group@@name@@clusters，无 namespace",
+        "ServiceInfo 没有 namespace 字段",
+        "跨集群别只按 ip:port 去重：metadataId 带 cluster",
+        "空 service/group 直接抛异常，不靠默认值兜底",
+        "preserved.* 是内部语义键，业务 metadata 避开",
+    ], color=AMBER)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/nacos-n1-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-nacos-model.png", FIG_DIR / "web" / "fig1-nacos-model.jpg")
+
+    svg_path = Path("/tmp/nacos-n1-mobile-fig2.svg")
+    svg_path.write_text(fig2(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig2-field-roundtrip.png", FIG_DIR / "web" / "fig2-field-roundtrip.jpg")
+
+    svg_path = Path("/tmp/nacos-n1-mobile-fig3.svg")
+    svg_path.write_text(fig3(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig3-validate-boundary.png", FIG_DIR / "web" / "fig3-validate-boundary.jpg")

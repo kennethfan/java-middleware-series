@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+                        rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "05-Raft与CP-figs"
@@ -59,7 +59,70 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · CP 写路径端到端",
+                  "持久实例请求 → Raft 提交 → apply → 事件",
+                  ["入口按 Service.ephemeral=false 分流到 CP",
+                   "leader 直接 apply；follower 转发 leader"])
+    y = section(b, y, "① 入口与写请求", NACOS)
+    y = step(b, y, "PersistentInstanceRequestHandler", "Service(ephemeral=false)；补 instanceId", NACOS)
+    y = step(b, y, "clientId = ip:port", "IpPortBasedClient.getClientId(addr,false)", NACOS)
+    y = step(b, y, "PersistentClientOperationServiceImpl", "register/update/deregister → WriteRequest", NACOS)
+    y = step(b, y, "JRaftProtocol.write", "future.get(10s)；RPC 超时 5s", NACOS, arrow_next=False)
+
+    y = section(b, y, "② 提交与 apply", TEAL)
+    y = step(b, y, "JRaftServer.commit", "leader applyOperation；follower invokeToLeader", TEAL)
+    y = step(b, y, "Raft 日志复制", "多数派持久化后提交", TEAL)
+    y = step(b, y, "NacosStateMachine.onApply", "WriteRequest → processor.onApply", TEAL)
+    y = step(b, y, "PersistentClientOperationServiceImpl", "ADD/CHANGE/DELETE 分支", TEAL)
+    y = step(b, y, "onInstanceRegister/Deregister", "Client 变更 + 事件", TEAL, arrow_next=False)
+
+    y = section(b, y, "③ 出口与边界", AMBER)
+    y = step(b, y, "事件 → N2 推送", "ClientRegister/Deregister/InstanceMetadata", AMBER)
+    y = step(b, y, "业务读", "本地已 apply 状态；非 ReadIndex", AMBER)
+    y = step(b, y, "配置", "DB + notify/dump，不走 JRaft", AMBER, arrow_next=False)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 数据分流与 CP 写失败边界",
+                  "按入口选协议，按提交结果决定成败",
+                  ["ephemeral→Distro；persistent/元数据→JRaft",
+                   "配置默认 DB+notify/dump；CP 无多数派失败"])
+    y = section(b, y, "① 入口分流", NACOS)
+    y = step(b, y, "Service.ephemeral?", "true → InstanceRequestHandler → Distro", NACOS)
+    y = step(b, y, "persistent 实例", "PersistentInstanceRequestHandler → CP", NACOS)
+    y = step(b, y, "服务/实例元数据", "NamingMetadataOperateService → CP", NACOS)
+    y = step(b, y, "配置发布", "ConfigOperationService → DB + notify/dump", NACOS, arrow_next=False)
+
+    y = section(b, y, "② CP 写失败分支", TEAL)
+    y = step(b, y, "JRaftProtocol.write", "等 10s；RPC 5s", TEAL)
+    y = step(b, y, "无 group / 无 leader", "IllegalArgumentException / NoLeaderException", TEAL)
+    y = step(b, y, "无多数派/超时", "future 超时 → SERVER_ERROR", TEAL)
+    y = step(b, y, "onApply 异常", "Response.success=false；setErrorAndRollback", TEAL)
+    y = step(b, y, "快照校验失败", "Snapshot checksum failed；不继续 apply", TEAL, arrow_next=False)
+
+    y = section(b, y, "③ 读与边界", AMBER)
+    y = rows_card(b, y, [
+        ("写成功后", "leader 已 apply；多数派日志已提交"),
+        ("业务读", "本地 apply 状态；follower 可短暂滞后"),
+        ("ReadIndex", "API 存在，但两类 processor 未实现"),
+        ("持久实例", "不随连接断开删除；需显式注销"),
+        ("健康状态", "CP CHANGE；client/service 不存在则忽略"),
+        ("配置一致性", "非 JRaft；不要查 naming_* group"),
+    ], color=AMBER)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/nacos-n5-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-raft.png", FIG_DIR / "web" / "fig1-raft.jpg")
+
+    svg_path = Path("/tmp/nacos-n5-mobile-fig2.svg")
+    svg_path.write_text(fig2(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig2-cp-write-flow.png", FIG_DIR / "web" / "fig2-cp-write-flow.jpg")
+
+    svg_path = Path("/tmp/nacos-n5-mobile-fig3.svg")
+    svg_path.write_text(fig3(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig3-cp-boundary.png", FIG_DIR / "web" / "fig3-cp-boundary.jpg")

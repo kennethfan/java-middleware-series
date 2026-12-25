@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""生成 K1 内容配图（手机版）：日志模型、段文件、RecordBatch 批头与写入路径。"""
+"""生成 K1 内容配图（手机版）：日志模型、写入/定位流程、Segment 生命周期。"""
 import sys
 from pathlib import Path
 
@@ -55,7 +55,73 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · 写入与定位流程", "从 append 到可读 offset",
+                  ["写入只落在 active segment 末尾；索引稀疏",
+                   "读取：offset → 索引二分 → 顺序扫 data"])
+
+    y = section(b, y, "① 追加：数据先进入页缓存")
+    y = step(b, y, "Log.append", "分区日志入口，校验并找到本地日志", BLUE)
+    y = step(b, y, "LocalLog.append", "写 activeSegment；返回后更新 LEO", BLUE)
+    y = step(b, y, "LogSegment.append", "记下写入前 physicalPosition", BLUE)
+    y = step(b, y, "FileRecords.append", "writeFullyTo(channel)；size 增加", BLUE)
+    y = step(b, y, "返回 LEO", "lastOffset + 1 = 下一条可读位置", BLUE, arrow_next=False)
+
+    y = section(b, y, "② 写索引：先判断，再累加")
+    y = step(b, y, "bytesSinceLastIndexEntry > 4096？", "默认 index.interval.bytes=4096", TEAL)
+    y = step(b, y, "是：写索引", "offsetIndex.append(largestOffset, physicalPosition)", TEAL)
+    y = step(b, y, "timeIndex.maybeAppend(...)", "记录最大时间戳对应的偏移，计数清零", TEAL)
+    y = step(b, y, "否：只累加", "bytesSinceLastIndexEntry += records.sizeInBytes()", TEAL)
+    y = step(b, y, "结果", "每约 4KB 一条稀疏索引，指向批次起点", TEAL, arrow_next=False)
+
+    y = section(b, y, "③ 读取：先定位段，再扫一小段")
+    y = step(b, y, "按 offset 找段", "段文件名 = base offset，左补零可字典序比较", TEAL)
+    y = step(b, y, "OffsetIndex 二分", "找到 offset ≤ 目标的最大索引项", TEAL)
+    y = step(b, y, "从 physicalPosition 顺序扫", "越过目标 offset 之前最多约一个索引间隔", TEAL)
+    y = step(b, y, "定位批次", "解压 + CRC 校验 → 按 delta 解出 Record", TEAL, arrow_next=False)
+
+    y = section(b, y, "④ 边界与易错点")
+    y = card(b, y, [
+        "physicalPosition 是写入前文件大小，索引指向批次开头",
+        "索引条件先判断再累加：首条索引要等累计超过 4KB",
+        "索引满、offset 差超 32 位、段大小/时间超限都会触发 roll",
+        "读完不等于删除：消费者 offset 与 retention 完全不挂钩",
+    ], color=AMBER)
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · Segment 生命周期", "为什么删除和压缩都简单",
+                  ["active 只追加 → roll 后不可变",
+                   "两条清理路径：delete 整段删 / compact 重写替换"])
+
+    y = section(b, y, "① 状态流转")
+    y = step(b, y, "active", "当前写段：append + 稀疏索引，只追加", BLUE)
+    y = step(b, y, "roll", "大小 / 时间 / 索引满 / offset 差超 int32", BLUE)
+    y = step(b, y, "immutable", "旧段只读：可并发读、复制、压缩", TEAL)
+    y = step(b, y, "两条分支", "delete 整段删除；compact 写新段再替换", TEAL, arrow_next=False)
+
+    y = section(b, y, "② 清理策略")
+    y = rows_card(b, y, [
+        ("delete（默认）", "retention 到期：整段删除 .log / .index / .timeindex"),
+        ("compact", "按 key 保留最新值：写新段，原子替换旧段"),
+    ], color=TEAL, desc_size=13.5)
+
+    y = section(b, y, "③ 为什么能这么简单")
+    y = card(b, y, [
+        "段不可变：清理不改正在被读取的旧段",
+        "消费者 offset 独立：删除与消费进度无关",
+        "roll 后旧段只读：副本读取可共享页缓存",
+        "active segment 不参与 compaction",
+        "tombstone（value=null）延后 delete.retention.ms 清理",
+    ], color=BLUE)
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/kafka-k1-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-log.png", FIG_DIR / "web" / "fig1-log.jpg")
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    for i, fn in enumerate((fig1, fig2, fig3), 1):
+        svg_path = Path(f"/tmp/kafka-k1-mobile-{i}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        name = {1: "fig1-log", 2: "fig2-write-index", 3: "fig3-segment-lifecycle"}[i]
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

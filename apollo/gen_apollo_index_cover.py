@@ -53,7 +53,7 @@ d.text((132, 210), "Apollo 源码", font=F(44), fill=TEXT)
 d.text((132, 296), "7 篇索引", font=F(42), fill=ACCENT)
 
 d.text((132, 410), "从配置模型到灰度、权限、HA 与 Nacos 对比", font=F(20), fill=SUB)
-d.text((132, 460), "7 篇 · 约 4.32 万字 · Apollo 2.5.3", font=F(18), fill=MUTED)
+d.text((132, 460), "7 篇 · 约 5.17 万字 · Apollo 2.5.3", font=F(18), fill=MUTED)
 d.text((132, 646), "apollo 2.5.3  ·  7/7 complete  ·  index", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("apollo 2.5.3  ·  7/7 complete  ·  index", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

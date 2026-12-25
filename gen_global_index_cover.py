@@ -52,7 +52,7 @@ d.text((132, 156), "JAVA MIDDLEWARE DEEP DIVE   ·   GLOBAL INDEX", font=F(22), 
 d.text((132, 210), "全局索引", font=F(46), fill=TEXT)
 d.text((132, 296), "12 个子系列", font=F(40), fill=ACCENT)
 
-d.text((132, 410), "11 个已完成系列 · 99 篇 · 40.25 万字", font=F(20), fill=SUB)
+d.text((132, 410), "11 个已完成系列 · 99 篇 · 53.11 万字", font=F(20), fill=SUB)
 d.text((132, 460), "每个子系列只挂索引页 · 剩余 1 个系列待写", font=F(18), fill=MUTED)
 d.text((132, 646), "middleware-series  ·  11/12 series  ·  global index", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("middleware-series  ·  11/12 series  ·  global index", font=M(20)), 646), "", font=F(20), fill=MUTED)

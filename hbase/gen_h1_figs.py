@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, footer_box, header,  # noqa: E402
+                        render, rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "01-三层骨架-figs"
@@ -81,7 +81,77 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一次读写的端到端定位", "从 Connection 到 Region，再到 Store",
+                  ["数据面：meta 定位 → 直连 RegionServer → 执行",
+                   "控制面只在 DDL、分配与故障恢复时介入"])
+    y = section(b, y, "① 定位与执行主链路", ORANGE)
+    y = step(b, y, "1. ConnectionRegistry", "读 /hbase/meta-region-server* 找 meta", ORANGE)
+    y = step(b, y, "2. hbase:meta", "按 RowKey 找目标 Region 与所在 RS", ORANGE)
+    y = step(b, y, "3. RSRpcServices", "直连目标 RS；Master 不转发请求", ORANGE)
+    y = step(b, y, "4. HRegion → HStore", "读 MemStore+HFile；写 WAL→MemStore", ORANGE)
+    y = step(b, y, "5. 返回结果", "读返回 Cell；写返回 processed=true（未落 HFile）", ORANGE, arrow_next=False)
+
+    y = section(b, y, "② 位置失效与分支", ORANGE)
+    y = card(b, y, [
+        "定位过期：NotServingRegionException → 刷新 meta 再试",
+        "RS 失联或超时：重试并重新定位，直到重试策略耗尽",
+        "Region 分裂：父子引用 + meta 更新（H4 展开）",
+        "Master 挂：已有 Region 的读写通常可以继续",
+        "DDL / SCP：必须等新 Master 与 Procedure 完成",
+    ], color=BLUE)
+
+    y = section(b, y, "③ 三条不变量", ORANGE)
+    y = card(b, y, [
+        "meta 是路由表，不存业务行；业务行在 HDFS",
+        "ZK 只公告 meta 在哪，不存 meta 表内容",
+        "Region 移动/分裂不搬迁 HFile，读会碰 MemStore + 多 HFile",
+    ], color=TEAL)
+    y = footer_box(b, y, ["下一篇 H2：WAL → MemStore → flush 的写入路径。"], color=TEAL)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · RegionServer 的上线、存活与故障状态", "临时节点是存活信号，SCP 是恢复动作",
+                  ["旧实例回来时用 startCode + checkIsDead 做 fencing",
+                   "Master 选举成功后才初始化 meta 与 Region 分配"])
+    y = section(b, y, "① 正常上线", ORANGE)
+    y = step(b, y, "STARTING", "preRegistrationInitialization：ZK、线程、tracker", ORANGE)
+    y = step(b, y, "reportForDuty", "RPC 上报 port / startCode / 当前时间", ORANGE)
+    y = step(b, y, "重试环", "响应为空则退避重试（上限约 5 分钟）", ORANGE)
+    y = step(b, y, "确定 serverName", "Master 返回 hostname + 本地 port + startCode", ORANGE)
+    y = step(b, y, "REGISTERED", "创建临时节点 /hbase/rs/<ServerName>", ORANGE)
+    y = step(b, y, "SERVING", "接读写与心跳；Master 监听 /hbase/rs", ORANGE, arrow_next=False)
+
+    y = section(b, y, "② 故障与恢复分支", TEAL)
+    y = rows_card(b, y, [
+        ("进程崩溃", "ZK session 关闭 → 临时节点消失"),
+        ("session 过期", "ZK 删除 /hbase/rs 节点"),
+        ("Master 发现", "RegionServerTracker → expireServer"),
+        ("提交恢复", "ServerCrashProcedure（SCP）"),
+        ("旧 RS 回来", "checkIsDead 拒绝 → YouAreDeadException"),
+        ("本机 ZK 过期", "ZKWatcher 调 abort，主动终止进程"),
+    ], color=TEAL)
+
+    y = section(b, y, "③ Master 侧状态", ORANGE)
+    y = step(b, y, "BACKUP", "登记 /hbase/backup-masters/<sn> 临时节点", ORANGE)
+    y = step(b, y, "竞选", "创建 /hbase/master；成功即 active，删备份节点", ORANGE)
+    y = step(b, y, "等待", "失败则读节点 + watch，等旧主节点消失", ORANGE)
+    y = step(b, y, "ACTIVE", "finishActiveMasterInitialization 初始化", ORANGE)
+    y = step(b, y, "RUNNING", "写 /hbase/running；缺 meta 走 InitMetaProcedure", ORANGE, arrow_next=False)
+    y = footer_box(b, y, ["顺序不变量：先报到确定 serverName，再写 /hbase/rs。"], color=TEAL)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/hbase-h1-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-hbase-arch.png", FIG_DIR / "web" / "fig1-hbase-arch.jpg")
+
+    svg_path2 = Path("/tmp/hbase-h1-mobile-fig2.svg")
+    svg_path2.write_text(fig2(), encoding="utf-8")
+    render(svg_path2, FIG_DIR / "fig2-routing-path.png", FIG_DIR / "web" / "fig2-routing-path.jpg")
+
+    svg_path3 = Path("/tmp/hbase-h1-mobile-fig3.svg")
+    svg_path3.write_text(fig3(), encoding="utf-8")
+    render(svg_path3, FIG_DIR / "fig3-rs-lifecycle.png", FIG_DIR / "web" / "fig3-rs-lifecycle.jpg")

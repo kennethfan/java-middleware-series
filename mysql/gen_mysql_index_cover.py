@@ -53,7 +53,7 @@ d.text((132, 210), "MySQL 源码", font=F(44), fill=TEXT)
 d.text((132, 296), "12 篇索引", font=F(48), fill=ACCENT)
 
 d.text((132, 410), "从页结构到 MGR 与分库分表", font=F(21), fill=SUB)
-d.text((132, 460), "12 篇 · 约 3.7 万字 · 8.0.40", font=F(18), fill=MUTED)
+d.text((132, 460), "12 篇 · 约 5.75 万字 · 8.0.40", font=F(18), fill=MUTED)
 d.text((132, 646), "mysql 8.0.40   ·   index   ·   12/12 complete", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("mysql 8.0.40   ·   index   ·   12/12 complete", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

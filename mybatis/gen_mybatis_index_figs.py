@@ -29,10 +29,10 @@ def fig1():
     return knowledge_map(
         "MyBatis 子系列 6 篇",
         ["Mapper 代理/Executor → 参数结果/动态 SQL → 缓存/插件",
-         "MyBatis 3.5.20 · 核心 5 + 扩展 1 · 约 3.50 万字"],
+         "MyBatis 3.5.20 · 核心 5 + 扩展 1 · 约 3.97 万字"],
         groups,
         ["源码版本：MyBatis 3.5.20",
-         "6 篇 · 146 张代码截图 · 按 ① → ⑥ 或主题跳读"],
+         "6 篇 · 36 张代码截图 · 按 ① → ⑥ 或主题跳读"],
     )
 
 

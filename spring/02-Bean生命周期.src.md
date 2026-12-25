@@ -1,12 +1,12 @@
 # Spring 源码深挖 ②/12 · Bean 的完整生命周期：从 createBean 到 initializeBean，再到 DisposableBeanAdapter
 
-**Spring Framework 6.2.19 的 Bean 生命周期是“合并定义→实例化→属性填充→初始化→销毁注册”五段，每一段都有可插拔的 BeanPostProcessor / BeanDefinition 元数据**：① **入口**：`AbstractBeanFactory.doGetBean` 先 `transformedBeanName`（去 `&`、解别名）→ 查 singleton 一级缓存 `getSingleton(beanName)`，命中且无 `args` 时直接 `getObjectForBeanInstance`；未命中则查 parent BeanFactory，`markBeanAsCreated`，`getMergedLocalBeanDefinition` 取合并后的 `RootBeanDefinition`，处理 `dependsOn`（递归 `getBean(dep)` 并 `registerDependentBean`，检测循环 depends-on 抛 `BeanCreationException`），按 scope 分派：singleton → `getSingleton(beanName, () -> createBean(beanName, mbd, args))`（`DefaultSingletonBeanRegistry.getSingleton(beanName,ObjectFactory)` 在 `singletonLock` 下双检、`beforeSingletonCreation`/`afterSingletonCreation`、`singletonFactory.getObject()`、`addSingleton`；创建抛 `BeansException` 时 `destroySingleton(beanName)` 清掉可能的提前暴露）；prototype → `beforePrototypeCreation`→`createBean`→`afterPrototypeCreation`（检测当前线程 `prototypesCurrentlyInCreation`，循环原型抛 `BeanCurrentlyInCreationException`）；自定义 scope → `scope.get(beanName, ObjectFactory)`（scope 不存在抛 `No Scope registered for scope name`）；最后 `getObjectForBeanInstance` 处理 FactoryBean（见第六节）。② **`AbstractAutowireCapableBeanFactory.createBean` → `doCreateBean`**：`createBean` 先 `resolveBeanClass`，若合并定义尚无 Class 则克隆 `RootBeanDefinition` 设 Class 并 `prepareMethodOverrides`（避免污染共享 merged 定义）；`resolveBeforeInstantiation` 遍历 `InstantiationAwareBeanPostProcessor.postProcessBeforeInstantiation(beanClass,beanName)`，非 null 直接作为 bean 返回（**短路整个 doCreateBean，不再实例化/填充/Aware/初始化/注册销毁，只对结果执行 `applyBeanPostProcessorsAfterInitialization`**）；否则 `doCreateBean`：`createBeanInstance`（`args==null` 且定义有 `instanceSupplier` → `obtainFromSupplier`（null 变 `NullBean`）；`factoryMethodName!=null` → `instantiateUsingFactoryMethod`（XML factory-method/`@Bean` 方法，`ConstructorResolver` 选静态或实例工厂方法及参数）；否则 `determineConstructorsFromBeanPostProcessors`（`SmartInstantiationAwareBeanPostProcessor.determineCandidateConstructors`） + 缓存 `resolvedConstructorOrFactoryMethod`/`constructorArgumentsResolved`，候选构造器非空、`autowireMode==AUTOWIRE_CONSTRUCTOR`、有 constructorArgumentValues 或 `args` 非空 → `autowireConstructor`；`mbd.getPreferredConstructors()` → autowire 推荐构造器；否则 `instantiateBean`；`instantiateBean` 调 `getInstantiationStrategy().instantiate(mbd,beanName,this)` 再用 `BeanWrapperImpl` 包起来并 `initBeanWrapper`；非 public 类受 `mbd.isNonPublicAccessAllowed()` 约束）；`applyMergedBeanDefinitionPostProcessors`（`MergedBeanDefinitionPostProcessor.postProcessMergedBeanDefinition`，如 `@Autowired`/`@PostConstruct` 元数据缓存）；**提前暴露**：仅当 `mbd.isSingleton() && allowCircularReferences && isSingletonCurrentlyInCreation(beanName)` 时 `addSingletonFactory(beanName, () -> getEarlyBeanReference(beanName,mbd,bean))`（`SmartInstantiationAwareBeanPostProcessor.getEarlyBeanReference`，SP4 展开）；`populateBean`；`initializeBean`；若曾提前暴露，从 `getSingleton(beanName,false)` 取 `earlySingletonReference`，当 `exposedObject==bean` 用 early 引用，若已被包装（如 AOP）且仍有依赖 bean 注入了 raw 版本且 `!allowRawInjectionDespiteWrapping`，抛 `BeanCurrentlyInCreationException` 提示“Bean ... has been injected into other beans ... in its raw version ... but has eventually been wrapped...”；最后 `registerDisposableBeanIfNecessary`。③ **`populateBean`**：`bw==null` 且定义有 propertyValues → `BeanCreationException("Cannot apply property values to null instance")`；`bw` 是 record 且有 propertyValues → `Cannot apply property values to a record`，无 propertyValues 则跳过；非 synthetic 且有 `InstantiationAwareBeanPostProcessor` 时先 `postProcessAfterInstantiation(bean,beanName)`（返回 false 立即 return，跳过属性填充与后续 IABPP）；`mbd.getPropertyValues()` 起头；`resolvedAutowireMode` 为 BY_NAME/BY_TYPE 时 `autowireByName`/`autowireByType` 解析依赖加入 `MutablePropertyValues`（XML/`@Bean` 的 autowire 模式）；`postProcessProperties(pvs, bean, beanName)` 逐个 IABPP 改写 `PropertyValues`（`@Autowired`/`@Value` 由 `AutowiredAnnotationBeanPostProcessor`、`@Resource` 由 `CommonAnnotationBeanPostProcessor`，返回 null 立即 return 跳过 apply）；`dependencyCheck` 非 NONE 时 `checkDependencies`；最后 `applyPropertyValues`（`BeanDefinitionValueResolver` 深拷贝原值、解析 `ref`/内部 bean/类型转换，`BeanWrapper` 写入属性）。④ **`initializeBean`**：先 `invokeAwareMethods`（只处理 `BeanNameAware`→`setBeanName`、`BeanClassLoaderAware`→`setBeanClassLoader`、`BeanFactoryAware`→`setBeanFactory(this)`；其它 Aware 由 `ApplicationContextAwareProcessor` 等 BPP 在 before 阶段处理）；`mbd==null || !mbd.isSynthetic()` 时 `applyBeanPostProcessorsBeforeInitialization`（按注册顺序遍历；任一 BPP 返回 null 立即返回**上一个非 null 结果**，后续 BPP 不再执行；`@PostConstruct` 在此阶段由 `CommonAnnotationBeanPostProcessor` 调用）；`invokeInitMethods`（`InitializingBean.afterPropertiesSet`——除非 `mbd.hasAnyExternallyManagedInitMethod("afterPropertiesSet")`；再逐个 `mbd.getInitMethodNames()`，跳过空串、与 afterPropertiesSet 同名或 externallyManaged 的方法，`invokeCustomInitMethod` 反射调用，找不到且 `enforceInitMethod=true` 抛 `BeanDefinitionValidationException("Could not find an init method named '...' on bean with name '...'")`，否则静默；反射 `InvocationTargetException` 解包目标异常）；再 `applyBeanPostProcessorsAfterInitialization`（AOP 自动代理创建在此返回代理，Spring 2.0 起也作用于 FactoryBean 产品）；异常包 `BeanCreationException`。⑤ **销毁**：`registerDisposableBeanIfNecessary` 仅对 `!mbd.isPrototype()` 且 `requiresDestruction(bean,mbd)`（`DisposableBean`、`DisposableBeanAdapter.inferDestroyMethodsIfNecessary` 非 null，或存在适用于该 bean 的 `DestructionAwareBeanPostProcessor`）生效；singleton → `registerDisposableBean(beanName, new DisposableBeanAdapter(bean,beanName,mbd,destructionAware))`；自定义 scope → `scope.registerDestructionCallback(...)`；prototype 不注册（调用方负责调用 `destroyBean`）。`DisposableBeanAdapter.destroy()` 顺序：`DestructionAwareBeanPostProcessor.postProcessBeforeDestruction`（`@PreDestroy` 由 `CommonAnnotationBeanPostProcessor` 在此执行）→ `DisposableBean.destroy()`（若 `!hasAnyExternallyManagedDestroyMethod("destroy")`）→ `AutoCloseable.close()` 或自定义 destroy 方法（多个 `destroyMethodNames`/`destroyMethods`）；`inferDestroyMethodsIfNecessary`：`@Bean` 的 `destroyMethod` 默认 `AbstractBeanDefinition.INFER_METHOD="(inferred)"`（XML 也可写），当 `destroyMethod` 为 INFER 或为 null 且 bean 是 `AutoCloseable`/`ExecutorService` 时，若 bean 未实现 `DisposableBean`：`ExecutorService` 优先 `shutdown`（如果 `close()` 不是 ExecutorService 默认实现则用 `close`），`AutoCloseable` → `close`，否则找 public 无参 `close` 再找 `shutdown`；结果缓存 `mbd.resolvedDestroyMethodName`（空串表示未找到）；`destroyMethod=""` 关闭推断；显式 `close`/`shutdown` 走 `determineDestroyMethod`；方法可无参或单个 boolean 参数（传 true），返回 `Future` 会 `get()` 等待，返回 reactive 类型（若 classpath 有 reactive-streams）走 `ReactiveDestroyMethodHandler.await`；销毁中的异常只记 warn 不向上抛（销毁继续）；`DefaultSingletonBeanRegistry.destroySingletons` 设置 `singletonsCurrentlyInDestruction`，对 `disposableBeans` 快照**逆序**（后注册先销毁）逐个 `destroySingleton`，最后清 contained/dependent 依赖表与 singleton 缓存。**先纠正七个误区**：① “Bean 的构造器/属性注入/初始化/销毁顺序可以随便插”——固定为 `postProcessBeforeInstantiation`（可短路）→构造器/工厂方法/supplier 实例化→`MergedBeanDefinitionPostProcessor`→（必要时进 earlySingletonObjects/factories）→`populateBean`（`postProcessAfterInstantiation`、XML autowire、`postProcessProperties`、applyPropertyValues）→`invokeAwareMethods`→`BPP.postProcessBeforeInitialization`（含 @PostConstruct）→`InitializingBean.afterPropertiesSet`→自定义 initMethod→`BPP.postProcessAfterInitialization`（AOP 代理）→`registerDisposableBeanIfNecessary`；② “`postProcessBeforeInstantiation` 返回代理后还会走后续流程”——直接短路 `createBean` 返回，不实例化/不填充/不调 Aware/init/不注册销毁，只再调 `postProcessAfterInitialization`；③ “`BeanPostProcessor` 只是小事，返回 null 无影响”——before/after 任一 BPP 返回 null 会停止当前阶段并返回前一个结果，后续 BPP 不执行；BPP 在 `initializeBean`/销毁时的顺序与 `BeanFactoryPostProcessor` 修改定义的阶段不同；④ “`@Bean` 方法只是反射 new，返回对象不走容器生命周期”——`@Bean` 方法作为 factoryMethod 由 `createBeanInstance` 的 `instantiateUsingFactoryMethod` 调用（full 配置类还经 CGLIB `BeanMethodInterceptor` 取容器 singleton），返回对象仍进入 `populateBean`/`initializeBean`/BPP/销毁注册；但 `@Bean` 的 initMethod/destroyMethod 属性映射到定义，默认 destroyMethod 是 `(inferred)`；⑤ “销毁只调用 `DisposableBean.destroy`；destroy 异常会中断启动/关闭”——`DisposableBeanAdapter` 先 `DestructionAwareBeanPostProcessor`（@PreDestroy），再 `DisposableBean.destroy`，再 `AutoCloseable.close` 或自定义 destroy；`@Bean` 默认还会推断 `close`/`shutdown`；销毁方法异常只 warn 不抛出，多个方法继续；`destroyMethod=""` 可关闭推断；⑥ “prototype 也会被销毁/FactoryBean 和普通 bean 一样只后置处理一次”——prototype 不注册 DisposableBeanAdapter，容器不自动销毁（需调用 `destroyBean` 或自行清理）；FactoryBean 实例本身走完整生命周期，产品在 `getObjectFromFactoryBean` 里对 `factoryBeanObjectCache` 缓存（singleton 且 `isSingleton()`），并再走 `postProcessObjectFromFactoryBean`→`applyBeanPostProcessorsAfterInitialization`（AOP 代理产品），`&name` 才返回 FactoryBean 本体；⑦ “循环依赖靠的是 `@Lazy`/early reference 一定生效；`@PostConstruct`/`InitializingBean`/initMethod 顺序无区别”——提前暴露只在 singleton+`allowCircularReferences`+当前线程创建中触发，且 AOP 包装后与早期 raw 引用不一致会抛 `BeanCurrentlyInCreationException`（SP4 展开）；`@PostConstruct` 属于 BPP before（先于 afterPropertiesSet），`InitializingBean.afterPropertiesSet` 先于自定义 `initMethod`，BPP after 最后执行并可能替换为代理。
+**Spring Framework 6.2.19 的 Bean 生命周期可以记成一条固定主干，但每个节点都有可插拔的 BeanPostProcessor 与 BeanDefinition 元数据。** 主干是：合并定义→实例化→属性填充→初始化→销毁注册。入口 doGetBean 先查单例缓存，未命中再取合并定义、初始化 dependsOn，按 scope 分派；createBean 先给 InstantiationAwareBeanPostProcessor.postProcessBeforeInstantiation 一次短路机会，返回非 null 时只再执行 postProcessAfterInitialization；否则 doCreateBean 依次做 createBeanInstance、applyMergedBeanDefinitionPostProcessors、条件性提前暴露、populateBean、initializeBean，最后 registerDisposableBeanIfNecessary。整条链上有四个“开关”必须记住：postProcessBeforeInstantiation 非 null 会跳过整个 doCreateBean；postProcessAfterInstantiation 返回 false 会跳过属性填充；postProcessProperties 返回 null 会跳过属性应用；BPP 的 before/after 返回 null 会终止对应链并保留上一个结果。销毁时顺序是 DestructionAwareBeanPostProcessor（@PreDestroy）→DisposableBean.destroy→AutoCloseable.close 或自定义 destroy 方法；@Bean 的 destroyMethod 默认不是“没有”，而是推断 close/shutdown；prototype 默认不注册自动销毁。
 
 > **系列说明**
 >
-> 「Java 常用中间件源码深挖」之 Spring 子系列 12 篇（核心 5 + 扩展 7），本文第 2 篇（核心）：Bean 的完整生命周期。源码锁定 **Spring Framework 6.2.19**（tag `v6.2.19`，commit `6214eae8bd02c2ed7ab382bb8d16a9cc6de49522`；Java 17+，Jakarta EE 命名空间）。SP1 IoC 容器与 BeanDefinition；SP2 Bean 生命周期；SP3 @Autowired 依赖注入；SP4 循环依赖与三级缓存；SP5 AOP 代理；SP6 AOP 拦截器链；SP7 事务管理；SP8 事务传播；SP9 MVC；SP10 Boot 自动配置；SP11 事件机制；SP12 常见坑与性能调优。
+> 「Java 常用中间件源码深挖」之 Spring 子系列 12 篇（核心 5 + 扩展 7），本文第 2 篇（核心）：Bean 的完整生命周期。源码锁定 **Spring Framework 6.2.19**（tag v6.2.19，commit 6214eae8bd02c2ed7ab382bb8d16a9cc6de49522；Java 17+，Jakarta EE 命名空间）。SP1 IoC 容器与 BeanDefinition；SP2 Bean 生命周期；SP3 @Autowired 依赖注入；SP4 循环依赖与三级缓存；SP5 AOP 代理；SP6 AOP 拦截器链；SP7 事务管理；SP8 事务传播；SP9 MVC；SP10 Boot 自动配置；SP11 事件机制；SP12 常见坑与性能调优。
 >
-> **先纠正七个误区**：① 固定顺序：beforeInstantiation（可短路）→实例化→Merged BPP→early exposure→populate→Aware→BPP before（@PostConstruct）→afterPropertiesSet→initMethod→BPP after（AOP）→销毁注册；② beforeInstantiation 返回非 null 会短路 doCreateBean，只再做 afterInitialization；③ BPP 返回 null 停止当前 before/after 链；④ @Bean 返回对象也走完整生命周期，默认 destroyMethod 为 inferred；⑤ 销毁先 DestructionAware BPP（@PreDestroy）→DisposableBean→AutoCloseable/自定义 destroy，异常只 warn；⑥ prototype 不注册自动销毁，FactoryBean 产品会再经过 afterInitialization；⑦ early reference 受 allowCircularReferences/创建中判断/AOP 包装一致性约束；@PostConstruct 在 BPP before，afterPropertiesSet 在自定义 initMethod 之前。
+> **先纠正七个误区**：① 固定顺序是 beforeInstantiation（可短路）→实例化→Merged BPP→提前暴露→populate→Aware→BPP before（@PostConstruct）→afterPropertiesSet→initMethod→BPP after（AOP）→销毁注册；② beforeInstantiation 返回非 null 会短路 doCreateBean，但还会执行 afterInitialization；③ BPP 返回 null 会停止当前 before/after 链；④ @Bean 返回对象也走完整生命周期，默认 destroyMethod 为 inferred；⑤ 销毁先 DestructionAwareBeanPostProcessor（@PreDestroy）→DisposableBean→AutoCloseable/自定义 destroy，方法异常只记 warn 并继续；⑥ prototype 不注册自动销毁，FactoryBean 产品还会经过 afterInitialization；⑦ 提前引用受 allowCircularReferences、创建中判断与 AOP 包装一致性约束；@PostConstruct 在 BPP before 阶段，早于 afterPropertiesSet 和自定义 initMethod。
 
 ---
 
@@ -14,941 +14,394 @@
 
 ![Spring bean lifecycle from createBean to destroy](02-Bean生命周期-figs/fig1-lifecycle.png)
 
-`AbstractBeanFactory.doGetBean` 先处理缓存/父工厂/依赖/scope：一级缓存命中直接返回（FactoryBean 需再 dereference），未命中时检查 prototype 当前创建循环、查 parent、`markBeanAsCreated`、取 merged 定义、先初始化 `dependsOn`；singleton 创建委托 `getSingleton(beanName, ObjectFactory)`，其中 `createBean` 被包在 lambda 里，异常时 `destroySingleton(beanName)` 清除可能的提前暴露缓存；prototype 每次 `createBean` 并维护 `prototypesCurrentlyInCreation`（同一线程重入抛 `BeanCurrentlyInCreationException`）；自定义 scope 走 `Scope.get(beanName,ObjectFactory)`：
+AbstractBeanFactory.doGetBean 是“按名字要一个 Bean”的总入口，它先把名字规范化，再沿四层查找：transformedBeanName 去掉 FactoryBean 的 &amp; 前缀并解析别名；查一级单例缓存 getSingleton(beanName)，命中且没有显式构造参数时直接 getObjectForBeanInstance 返回（若是 FactoryBean，这一步会决定返回产品或本体）；未命中则检查当前线程是否正在创建原型 Bean、是否需要委托父 BeanFactory、用 markBeanAsCreated 标记“已进入创建”，再用 getMergedLocalBeanDefinition 取合并定义；接着处理 dependsOn——先检测循环依赖（isDependent 成立则抛带 Circular depends-on relationship 的 BeanCreationException），再 registerDependentBean(dep, beanName) 记录依赖关系，最后递归 getBean(dep)；依赖初始化完成后才按 scope 分派。
 
 ```java
-	protected <T> T doGetBean(
-			String name, @Nullable Class<T> requiredType, @Nullable Object[] args, boolean typeCheckOnly)
-			throws BeansException {
+String beanName = transformedBeanName(name);
+Object beanInstance;
 
-		String beanName = transformedBeanName(name);
-		Object beanInstance;
-
-		// Eagerly check singleton cache for manually registered singletons.
-		Object sharedInstance = getSingleton(beanName);
-		if (sharedInstance != null && args == null) {
-			if (logger.isTraceEnabled()) {
-				if (isSingletonCurrentlyInCreation(beanName)) {
-					logger.trace("Returning eagerly cached instance of singleton bean '" + beanName +
-							"' that is not fully initialized yet - a consequence of a circular reference");
-				}
-				else {
-					logger.trace("Returning cached instance of singleton bean '" + beanName + "'");
-				}
-			}
-			beanInstance = getObjectForBeanInstance(sharedInstance, name, beanName, null);
-		}
-
+// 1. 先查一级缓存；命中且没有显式 args 时直接返回
+Object sharedInstance = getSingleton(beanName);
+if (sharedInstance != null && args == null) {
+    beanInstance = getObjectForBeanInstance(sharedInstance, name, beanName, null);
+}
+else {
+    // 2. 原型重入检查 → 父容器委托 → markBeanAsCreated → 合并定义
+    // 3. dependsOn：循环检测 → registerDependentBean → getBean(dep)
+    // 4. 按 scope 创建
+    if (mbd.isSingleton()) {
+        sharedInstance = getSingleton(beanName, () -> {
+            try {
+                return createBean(beanName, mbd, args);
+            }
+            catch (BeansException ex) {
+                // 创建失败时清掉可能提前暴露的引用，避免半成品留在缓存里
+                destroySingleton(beanName);
+                throw ex;
+            }
+        });
+        beanInstance = getObjectForBeanInstance(sharedInstance, name, beanName, mbd);
+    }
+    // prototype → createBean；自定义 scope → scope.get(beanName, ObjectFactory)
+}
+return beanInstance;
 ```
+
+按 scope 分派时有三条独立路径。单例调用 getSingleton(beanName, ObjectFactory)，这个方法在 singletonLock 下做双检，创建前 beforeSingletonCreation 把 beanName 加入 singletonsCurrentlyInCreation，创建后 afterSingletonCreation 移除并 addSingleton；如果工厂抛出 BeanCreationException，doGetBean 的 lambda 内会 destroySingleton(beanName)，清掉三级缓存里可能存在的半成品。原型每次 getBean 都会调用 createBean，并用 beforePrototypeCreation/afterPrototypeCreation 在当前线程记录创建中状态，同一线程递归创建同一个 prototype 会抛 BeanCurrentlyInCreationException。自定义 scope（如 request/session）则调用 `scope.get(beanName, ObjectFactory)`，由 Scope 实现决定创建与缓存策略；如果 scope 未注册，会在这里抛 No Scope registered for scope name。最后三条路径都会经过 getObjectForBeanInstance，这是 FactoryBean 产品与本体分化的位置。
+
+AbstractAutowireCapableBeanFactory.createBean 是单例/原型创建的统一入口。它先 resolveBeanClass，如果合并定义里还没有 Class，就复制一份 RootBeanDefinition 并设置解析出的 Class，同时调用 prepareMethodOverrides 校验 lookup-method/replace-method，避免把动态解析的 Class 写回共享 merged 定义；随后执行 resolveBeforeInstantiation(beanName, mbdToUse)，让所有 InstantiationAwareBeanPostProcessor 有机会在实例化前返回代理或替身；返回非 null 时直接 return，不再进入 doCreateBean，但仍会执行 applyBeanPostProcessorsAfterInitialization；返回 null 时才进入 doCreateBean。创建中的任何 Throwable 最终都会被包成 BeanCreationException，并在异常里带上 resourceDescription 与 beanName，这是定位“是哪个 Bean 的哪个阶段失败”的第一手信息。
+
+doCreateBean 是生命周期主干。它的顺序是：从 factoryBeanInstanceCache 取已解析的实例包装（没有则 createBeanInstance）；把实例的 Class 记录为 resolvedTargetType；在 mbd.postProcessingLock 保护下调用所有 MergedBeanDefinitionPostProcessor.postProcessMergedBeanDefinition（例如 AutowiredAnnotationBeanPostProcessor 在这里发现注入点并登记 externally managed 成员，CommonAnnotationBeanPostProcessor 在这里缓存 @PostConstruct 方法）；判断是否提前暴露单例——条件是“是单例 + 允许循环引用 + 当前正在创建该 Bean”，满足则 addSingletonFactory(beanName, () -&gt; getEarlyBeanReference(...))，把“如何得到早期引用”的工厂放入三级缓存；然后 populateBean 填属性，initializeBean 做 Aware 与初始化；之后如果发生过提前暴露，要拿当前 singletonObjects/early cache 中的早期引用做一致性核对，防止“别人注入了早期原始对象，我最后却返回了一个代理”这种不一致；最后 registerDisposableBeanIfNecessary 注册销毁。
 
 ```java
-				RootBeanDefinition mbd = getMergedLocalBeanDefinition(beanName);
-				checkMergedBeanDefinition(mbd, beanName, args);
+BeanWrapper instanceWrapper = null;
+if (mbd.isSingleton()) {
+    instanceWrapper = this.factoryBeanInstanceCache.remove(beanName);
+}
+if (instanceWrapper == null) {
+    instanceWrapper = createBeanInstance(beanName, mbd, args);
+}
+Object bean = instanceWrapper.getWrappedInstance();
+Class<?> beanType = instanceWrapper.getWrappedClass();
+if (beanType != NullBean.class) {
+    mbd.resolvedTargetType = beanType;
+}
 
-				// Guarantee initialization of beans that the current bean depends on.
-				String[] dependsOn = mbd.getDependsOn();
-				if (dependsOn != null) {
-					for (String dep : dependsOn) {
-						if (isDependent(beanName, dep)) {
-							throw new BeanCreationException(mbd.getResourceDescription(), beanName,
-									"Circular depends-on relationship between '" + beanName + "' and '" + dep + "'");
-						}
-						registerDependentBean(dep, beanName);
-						try {
-							getBean(dep);
-						}
-						catch (NoSuchBeanDefinitionException ex) {
-							throw new BeanCreationException(mbd.getResourceDescription(), beanName,
-									"'" + beanName + "' depends on missing bean '" + dep + "'", ex);
-						}
-						catch (BeanCreationException ex) {
-							if (requiredType != null) {
-								// Wrap exception with current bean metadata but only if specifically
-								// requested (indicated by required type), not for depends-on cascades.
-								throw new BeanCreationException(mbd.getResourceDescription(), beanName,
-										"Failed to initialize dependency '" + ex.getBeanName() + "' of " +
-												requiredType.getSimpleName() + " bean '" + beanName + "': " +
-												ex.getMessage(), ex);
-							}
-							throw ex;
-						}
-					}
+synchronized (mbd.postProcessingLock) {
+    if (!mbd.postProcessed) {
+        applyMergedBeanDefinitionPostProcessors(mbd, beanType, beanName);
+        mbd.markAsPostProcessed();
+    }
+}
+
+boolean earlySingletonExposure = (mbd.isSingleton() && this.allowCircularReferences &&
+        isSingletonCurrentlyInCreation(beanName));
+if (earlySingletonExposure) {
+    addSingletonFactory(beanName, () -> getEarlyBeanReference(beanName, mbd, bean));
+}
+
+Object exposedObject = bean;
+try {
+    populateBean(beanName, mbd, instanceWrapper);
+    exposedObject = initializeBean(beanName, exposedObject, mbd);
+}
+catch (Throwable ex) {
+    if (ex instanceof BeanCreationException bce && beanName.equals(bce.getBeanName())) {
+        throw bce;
+    }
+    else {
+        throw new BeanCreationException(mbd.getResourceDescription(), beanName, ex.getMessage(), ex);
+    }
+}
+
+if (earlySingletonExposure) {
+    Object earlySingletonReference = getSingleton(beanName, false);
+    // ... 若 exposedObject == bean 则返回 earlyReference；否则核对是否有依赖方拿到旧引用
+}
+
+registerDisposableBeanIfNecessary(beanName, bean, mbd);
+return exposedObject;
 ```
 
-```java
-				// Create bean instance.
-				if (mbd.isSingleton()) {
-					sharedInstance = getSingleton(beanName, () -> {
-						try {
-							return createBean(beanName, mbd, args);
-						}
-						catch (BeansException ex) {
-							// Explicitly remove instance from singleton cache: It might have been put there
-							// eagerly by the creation process, to allow for circular reference resolution.
-							// Also remove any beans that received a temporary reference to the bean.
-							destroySingleton(beanName);
-							throw ex;
-						}
-					});
-					beanInstance = getObjectForBeanInstance(sharedInstance, name, beanName, mbd);
-				}
-```
+这段顺序里有两个不能改的先后关系。第一，applyMergedBeanDefinitionPostProcessors 必须在实例化之后、属性填充之前：注解注入需要拿到 Class 来发现字段/方法，但注入本身要等属性填充；@PostConstruct 的元数据也要在初始化前缓存。第二，addSingletonFactory 必须在 populateBean 之前：循环依赖发生在属性填充阶段，如果提前暴露晚于属性填充就已经太迟；而提前暴露出去的是 ObjectFactory 而不是实例本身，实际取早期引用时才调用 getEarlyBeanReference，给 AOP 与代理一致性留出余地。SP4 会把三级缓存与 getEarlyBeanReference 展开，这里只需记住：它只对单例、只对正在创建、且受 allowCircularReferences 控制；原型没有提前暴露，因此原型循环依赖无法用同一机制解决。
 
-`AbstractAutowireCapableBeanFactory.createBean` 是单例/原型创建的统一入口：先解析 `BeanClass`（动态解析时复制定义避免污染 merged），再给 `InstantiationAwareBeanPostProcessor.postProcessBeforeInstantiation` 一次返回代理/替身的机会；返回非 null 时只调用 `applyBeanPostProcessorsAfterInitialization` 后直接返回（跳过 doCreateBean 的所有步骤和销毁注册）；否则进入 `doCreateBean`，后者还包含一个 `factoryBeanInstanceCache` 的移除（FactoryBean 实例缓存/构造器解析相关），随后调用 `createBeanInstance`、`applyMergedBeanDefinitionPostProcessors`、条件性 `addSingletonFactory` 提前暴露、`populateBean`、`initializeBean`、early reference 比对、`registerDisposableBeanIfNecessary`：
+doCreateBean 的异常包装也有细节：populateBean/initializeBean 抛出的 Throwable，如果是 BeanCreationException 且 beanName 匹配，直接重抛；否则统一包成 BeanCreationException(resource, beanName, message, cause)；registerDisposableBeanIfNecessary 因销毁签名不合法抛 BeanDefinitionValidationException 时，会变成 BeanCreationException("Invalid destruction signature"...)；createBean 对 resolveBeforeInstantiation 的失败统一包装成 BeanCreationException("BeanPostProcessor before instantiation of bean failed")。这些包装层级会决定你在日志顶层看到的 message 与 cause 链，排障时要顺着 cause 往下看。
 
-```java
-	protected Object createBean(String beanName, RootBeanDefinition mbd, @Nullable Object[] args)
-			throws BeanCreationException {
+把生命周期放回启动流程：AbstractApplicationContext.refresh 的 finishBeanFactoryInitialization 会 freezeConfiguration 后调 preInstantiateSingletons，对每个非懒 singleton 调 getBean(beanName)，于是每个 Bean 都从上面的 doGetBean 进入；如果创建失败，当前 Bean 的提前暴露引用会被 destroySingleton 清掉，已经创建成功的其他单例会在 refresh 失败的 destroyBeans 中整体销毁。SmartInitializingSingleton.afterSingletonsInstantiated 要等所有单例都创建完毕才触发，因此它适合做“等所有依赖都就绪”的收尾逻辑。dependsOn 还会影响销毁顺序：registerDependentBean(dep, beanName) 记录“beanName 依赖 dep”，销毁时依赖方先销毁，被依赖方后销毁。
 
-		if (logger.isTraceEnabled()) {
-			logger.trace("Creating instance of bean '" + beanName + "'");
-		}
-		RootBeanDefinition mbdToUse = mbd;
+在进入下一章前，可以用下图把整条链路串起来：输入是“容器里已有定义”，输出是“初始化完成、可 getBean 的单例”。图中的分支分别是“beforeInstantiation 短路”“属性填充短路”“初始化链短路”和“原型/单例的销毁注册差异”，后文会逐一解释。
 
-		// Make sure bean class is actually resolved at this point, and
-		// clone the bean definition in case of a dynamically resolved Class
-		// which cannot be stored in the shared merged bean definition.
-		Class<?> resolvedClass = resolveBeanClass(mbd, beanName);
-		if (resolvedClass != null && !mbd.hasBeanClass() && mbd.getBeanClassName() != null) {
-			mbdToUse = new RootBeanDefinition(mbd);
-			mbdToUse.setBeanClass(resolvedClass);
-			try {
-				mbdToUse.prepareMethodOverrides();
-			}
-			catch (BeanDefinitionValidationException ex) {
-				throw new BeanDefinitionStoreException(mbdToUse.getResourceDescription(),
-						beanName, "Validation of method overrides failed", ex);
-			}
-		}
-
-		try {
-			// Give BeanPostProcessors a chance to return a proxy instead of the target bean instance.
-			Object bean = resolveBeforeInstantiation(beanName, mbdToUse);
-			if (bean != null) {
-				return bean;
-			}
-		}
-		catch (Throwable ex) {
-			throw new BeanCreationException(mbdToUse.getResourceDescription(), beanName,
-					"BeanPostProcessor before instantiation of bean failed", ex);
-		}
-
-		try {
-			Object beanInstance = doCreateBean(beanName, mbdToUse, args);
-			if (logger.isTraceEnabled()) {
-				logger.trace("Finished creating instance of bean '" + beanName + "'");
-```
-
-```java
-	protected Object doCreateBean(String beanName, RootBeanDefinition mbd, @Nullable Object[] args)
-			throws BeanCreationException {
-
-		// Instantiate the bean.
-		BeanWrapper instanceWrapper = null;
-		if (mbd.isSingleton()) {
-			instanceWrapper = this.factoryBeanInstanceCache.remove(beanName);
-		}
-		if (instanceWrapper == null) {
-			instanceWrapper = createBeanInstance(beanName, mbd, args);
-		}
-		Object bean = instanceWrapper.getWrappedInstance();
-		Class<?> beanType = instanceWrapper.getWrappedClass();
-		if (beanType != NullBean.class) {
-			mbd.resolvedTargetType = beanType;
-		}
-
-		// Allow post-processors to modify the merged bean definition.
-		synchronized (mbd.postProcessingLock) {
-			if (!mbd.postProcessed) {
-				try {
-					applyMergedBeanDefinitionPostProcessors(mbd, beanType, beanName);
-				}
-				catch (Throwable ex) {
-					throw new BeanCreationException(mbd.getResourceDescription(), beanName,
-							"Post-processing of merged bean definition failed", ex);
-				}
-				mbd.markAsPostProcessed();
-			}
-		}
-
-		// Eagerly cache singletons to be able to resolve circular references
-		// even when triggered by lifecycle interfaces like BeanFactoryAware.
-		boolean earlySingletonExposure = (mbd.isSingleton() && this.allowCircularReferences &&
-				isSingletonCurrentlyInCreation(beanName));
-		if (earlySingletonExposure) {
-			if (logger.isTraceEnabled()) {
-				logger.trace("Eagerly caching bean '" + beanName +
-						"' to allow for resolving potential circular references");
-			}
-			addSingletonFactory(beanName, () -> getEarlyBeanReference(beanName, mbd, bean));
-```
-
-```java
-		// Initialize the bean instance.
-		Object exposedObject = bean;
-		try {
-			populateBean(beanName, mbd, instanceWrapper);
-			exposedObject = initializeBean(beanName, exposedObject, mbd);
-		}
-		catch (Throwable ex) {
-			if (ex instanceof BeanCreationException bce && beanName.equals(bce.getBeanName())) {
-				throw bce;
-			}
-			throw new BeanCreationException(mbd.getResourceDescription(), beanName, ex.getMessage(), ex);
-		}
-
-		if (earlySingletonExposure) {
-			Object earlySingletonReference = getSingleton(beanName, false);
-			if (earlySingletonReference != null) {
-```
-
-```java
-								"wrapped. This means that said other beans do not use the final version of the " +
-								"bean. This is often the result of over-eager type matching - consider using " +
-								"'getBeanNamesForType' with the 'allowEagerInit' flag turned off, for example.");
-					}
-				}
-			}
-		}
-
-		// Register bean as disposable.
-		try {
-			registerDisposableBeanIfNecessary(beanName, bean, mbd);
-		}
-		catch (BeanDefinitionValidationException ex) {
-```
-
-这里的 exception 包装也很重要：`doCreateBean` 中 `populateBean`/`initializeBean` 抛 `Throwable` 时若已是 `BeanCreationException` 且 beanName 匹配则直接重抛，否则包成 `BeanCreationException(resource,beanName,message,cause)`；`registerDisposableBeanIfNecessary` 抛 `BeanDefinitionValidationException` 包成 `BeanCreationException("Invalid destruction signature")`；`createBean` 对 `resolveBeforeInstantiation` 的失败统一 `BeanCreationException("BeanPostProcessor before instantiation of bean failed")`。`refresh` 阶段 `preInstantiateSingletons` 的每个非懒 singleton 最终都走这条链；`SmartInitializingSingleton` 在所有 singleton 创建后再回调（SP1 已提到）。
-
-把顺序放到一条具体调用链上：`AnnotationConfigApplicationContext.refresh()` 的 `finishBeanFactoryInitialization` 调 `preInstantiateSingletons`，对每个非懒 singleton 调 `getBean(beanName)`；`doGetBean` 先看 singleton 缓存（由三级缓存/对象工厂协同，SP4），未命中才 `getMergedLocalBeanDefinition` 并创建；如果创建失败，异常会带上 beanName/resourceDescription，`getSingleton` 的 lambda 内 `destroySingleton(beanName)` 清掉提前暴露的引用，避免把半成品留在缓存里。`dependsOn` 的初始化早于当前 bean 的实例化，且 `registerDependentBean(dep, beanName)` 影响销毁顺序（依赖方先销毁）；`parentBeanFactory` 的委托只针对当前 factory 没有该定义时（`getBean` 从子容器找不到再去父容器），所以“子容器同 bean 名覆盖/父容器投递”问题先看 `containsBeanDefinition` 与 parent 方向。`prototype` 每次 `getBean` 都走创建，`beforePrototypeCreation` 只在当前线程做重入检查，不跨线程共享“创建中”标记（不同于 singleton 的 `singletonsCurrentlyInCreation` Set）；自定义 `Scope` 的 `get` 负责创建/缓存，容器只在创建完成后 `getObjectForBeanInstance`。
+![图 2 · Bean 从 getBean 到销毁注册的端到端生命周期](02-Bean生命周期-figs/fig2-lifecycle-flow.png)
 
 ## 二、实例化：supplier、factory-method、构造器与 BeanWrapper
 
-`createBeanInstance` 的选择顺序：`args==null` 且 `mbd.getInstanceSupplier()` 非 null → `obtainFromSupplier`（supplier 返回 null 替换为 `NullBean`，包装为 `BeanWrapperImpl`）；`mbd.getFactoryMethodName() != null` → `instantiateUsingFactoryMethod`（`ConstructorResolver.instantiateUsingFactoryMethod` 解析静态/实例工厂方法、选择参数，`@Bean` 方法就属于这一类；实例工厂先解析 `factoryBeanName` 并从容器取工厂 bean，静态工厂用配置类 Class）；`args==null` 时先看 `mbd.resolvedConstructorOrFactoryMethod` 缓存，已解析则按 `constructorArgumentsResolved` 走 `autowireConstructor` 或 `instantiateBean`；否则 `determineConstructorsFromBeanPostProcessors`（`SmartInstantiationAwareBeanPostProcessor.determineCandidateConstructors`，如 `@Autowired` 构造器候选由 AutowiredAnnotationBeanPostProcessor 提供）并判断是否需要 `autowireConstructor`（候选构造器非空、`AUTOWIRE_CONSTRUCTOR`、constructorArgumentValues、显式 args 任一成立）；无候选但有 `preferredConstructors`（如 Kotlin 主构造器）也走 autowire；否则 `instantiateBean`：
+createBeanInstance 的选择顺序决定了“对象由谁、用什么方式 new 出来”。它先 resolveBeanClass，如果类不是 public 且 nonPublicAccessAllowed=false 就抛异常；接着按以下优先级选择：若 args == null 且定义带有 instanceSupplier，走 obtainFromSupplier，supplier 返回 null 时用 NullBean 占位；否则若定义有 factoryMethodName，走 instantiateUsingFactoryMethod，这正是 XML factory-method 与 @Bean 方法的路径，ConstructorResolver 会区分静态工厂方法与实例工厂方法：静态方法直接反射配置类 Class 调用，实例方法先解析 factoryBeanName 指向的工厂 Bean，再从容器取工厂对象；若 args == null 且 mbd.resolvedConstructorOrFactoryMethod 已缓存，则按 constructorArgumentsResolved 直接复用上次的“构造器/工厂方法 + 参数”决策，跳过再次筛选；否则调用 determineConstructorsFromBeanPostProcessors（@Autowired 构造器候选就是这里来的），如果候选非空、或 autowireMode 是 AUTOWIRE_CONSTRUCTOR、或定义有构造参数、或调用方传了 args，就走 autowireConstructor；若定义了 preferred constructors（如 Kotlin 主构造器），也走 autowireConstructor；最后才用无参构造器的 instantiateBean。
 
 ```java
-	protected BeanWrapper createBeanInstance(String beanName, RootBeanDefinition mbd, @Nullable Object[] args) {
-		// Make sure bean class is actually resolved at this point.
-		Class<?> beanClass = resolveBeanClass(mbd, beanName);
+protected BeanWrapper createBeanInstance(String beanName, RootBeanDefinition mbd, @Nullable Object[] args) {
+    Class<?> beanClass = resolveBeanClass(mbd, beanName);
+    if (beanClass != null && !Modifier.isPublic(beanClass.getModifiers()) && !mbd.isNonPublicAccessAllowed()) {
+        throw new BeanCreationException(mbd.getResourceDescription(), beanName,
+                "Bean class isn't public, and non-public access not allowed: " + beanClass.getName());
+    }
 
-		if (beanClass != null && !Modifier.isPublic(beanClass.getModifiers()) && !mbd.isNonPublicAccessAllowed()) {
-			throw new BeanCreationException(mbd.getResourceDescription(), beanName,
-					"Bean class isn't public, and non-public access not allowed: " + beanClass.getName());
-		}
+    if (args == null) {
+        Supplier<?> instanceSupplier = mbd.getInstanceSupplier();
+        if (instanceSupplier != null) {
+            return obtainFromSupplier(instanceSupplier, beanName, mbd);
+        }
+    }
 
-		if (args == null) {
-			Supplier<?> instanceSupplier = mbd.getInstanceSupplier();
-			if (instanceSupplier != null) {
-				return obtainFromSupplier(instanceSupplier, beanName, mbd);
-			}
-		}
+    if (mbd.getFactoryMethodName() != null) {
+        return instantiateUsingFactoryMethod(beanName, mbd, args);
+    }
 
-		if (mbd.getFactoryMethodName() != null) {
-			return instantiateUsingFactoryMethod(beanName, mbd, args);
-		}
+    boolean resolved = false;
+    boolean autowireNecessary = false;
+    if (args == null) {
+        synchronized (mbd.constructorArgumentLock) {
+            if (mbd.resolvedConstructorOrFactoryMethod != null) {
+                resolved = true;
+                autowireNecessary = mbd.constructorArgumentsResolved;
+            }
+        }
+    }
+    if (resolved) {
+        if (autowireNecessary) {
+            return autowireConstructor(beanName, mbd, null, null);
+        }
+        else {
+            return instantiateBean(beanName, mbd);
+        }
+    }
 
-		// Shortcut when re-creating the same bean...
-		boolean resolved = false;
-		boolean autowireNecessary = false;
-		if (args == null) {
-			synchronized (mbd.constructorArgumentLock) {
-				if (mbd.resolvedConstructorOrFactoryMethod != null) {
-					resolved = true;
-					autowireNecessary = mbd.constructorArgumentsResolved;
-				}
-			}
-		}
-		if (resolved) {
-			if (autowireNecessary) {
-				return autowireConstructor(beanName, mbd, null, null);
-			}
-			else {
-				return instantiateBean(beanName, mbd);
-			}
-		}
+    Constructor<?>[] ctors = determineConstructorsFromBeanPostProcessors(beanClass, beanName);
+    if (ctors != null || mbd.getResolvedAutowireMode() == AUTOWIRE_CONSTRUCTOR ||
+            mbd.hasConstructorArgumentValues() || !ObjectUtils.isEmpty(args)) {
+        return autowireConstructor(beanName, mbd, ctors, args);
+    }
 
-```
-
-```java
-		// Candidate constructors for autowiring?
-		Constructor<?>[] ctors = determineConstructorsFromBeanPostProcessors(beanClass, beanName);
-		if (ctors != null || mbd.getResolvedAutowireMode() == AUTOWIRE_CONSTRUCTOR ||
-				mbd.hasConstructorArgumentValues() || !ObjectUtils.isEmpty(args)) {
-			return autowireConstructor(beanName, mbd, ctors, args);
-		}
-
-		// Preferred constructors for default construction?
-		ctors = mbd.getPreferredConstructors();
-		if (ctors != null) {
-			return autowireConstructor(beanName, mbd, ctors, null);
-		}
-
-		// No special handling: simply use no-arg constructor.
-		return instantiateBean(beanName, mbd);
-	}
-```
-
-`instantiateBean` 只负责“反射/字节码创建实例并包成 BeanWrapper”：`getInstantiationStrategy().instantiate(mbd,beanName,this)`（默认 `CglibSubclassingInstantiationStrategy`，普通 bean 走父类 `SimpleInstantiationStrategy` 反射构造器，有 lookup-method/replace-method 需要 CGLIB 子类时生成增强子类），`new BeanWrapperImpl(beanInstance)` 后 `initBeanWrapper(bw)`（注册 conversion service、property editor）；`BeanCreationException` 包装构造器异常（`BeanInstantiationException` 等）。注意到 6.2 的构造器解析细节：`mbd.resolvedConstructorOrFactoryMethod` 缓存的是“上次选中的构造器/工厂方法”，`constructorArgumentsResolved` 区分是否需要每次 autowire；`mbd.isNonPublicAccessAllowed()` 决定能否用非 public 构造器；`isLenientConstructorResolution()` 允许宽松类型匹配（默认 true）；`abstract` 定义在 `checkMergedBeanDefinition` 即抛 `BeanIsAbstractException`（创建前检查），而 `record` 没有默认构造器，需要参数化构造器（autowire 或 supplier/工厂方法）：
-
-```java
-	protected BeanWrapper instantiateBean(String beanName, RootBeanDefinition mbd) {
-		try {
-			Object beanInstance = getInstantiationStrategy().instantiate(mbd, beanName, this);
-			BeanWrapper bw = new BeanWrapperImpl(beanInstance);
-			initBeanWrapper(bw);
-			return bw;
-		}
-		catch (Throwable ex) {
-			throw new BeanCreationException(mbd.getResourceDescription(), beanName, ex.getMessage(), ex);
-		}
-	}
-```
-
-以 `@Configuration class AppConfig { @Bean UserService userService(UserDao dao) { return new UserService(dao); } }` 为例：`@Bean` 定义 `factoryBeanName=appConfig`、`factoryMethodName=userService`；创建 `userService` 时 `createBeanInstance` 走 `instantiateUsingFactoryMethod`，`ConstructorResolver` 先从容器取 `appConfig`（full 模式下配置类也是容器 bean，并已被 CGLIB 增强），反射调用 `userService(dao)` 并解析方法参数（`dao` 由依赖解析注入，SP3 展开）；若 `@Bean` 方法是 static，则不需要 `appConfig` 实例（`factoryBeanName` 为空、`beanClass` 指向配置类）；若 `@Bean` 方法带参数、返回 `BeanDefinition` 等特殊对象，生命周期与提前实例化/覆盖规则由 `@Configuration` 解析与 `ConstructorResolver` 的工厂方法选择共同决定。构造器/工厂方法返回后同样包成 BeanWrapper 并继续 `populateBean`（`@Bean` 返回对象上的 `@Autowired` 字段也会在 populate 阶段注入）、`initializeBean`（`@PostConstruct`/initMethod、BPP、AOP）和销毁注册，所以“`@Bean` 返回对象不经过容器生命周期”是错的；不过 `@Bean` 方法体本身不会被 `BeanPostProcessor` 包裹（BPP 处理的是返回的对象），方法内 `new` 出来的辅助对象当然也不受容器管理。
-
-## 三、属性填充：populateBean 的三次后置处理与依赖解析
-
-`populateBean` 在实例化之后、初始化之前执行：`bw==null` 且定义有属性值直接抛 `Cannot apply property values to null instance`，`bw` 是 record 且有属性值抛 `Cannot apply property values to a record`（record 跳过属性填充）；非 synthetic 的 bean 依次调用 `InstantiationAwareBeanPostProcessor.postProcessAfterInstantiation`（Spring 6.2 的 `@Autowired` 字段/方法注入通常不在这里做，而在后面的 `postProcessProperties`；返回 false 可跳过全部属性填充）；XML/BeanDefinition 的 `autowire="byName"`/`"byType"` 在这里通过 `autowireByName`/`autowireByType` 解析其它 bean 并登记依赖；随后 `postProcessProperties` 链（返回 null 则立刻 return，相当于跳过 apply；AutowiredAnnotationBeanPostProcessor 解析 `@Autowired/@Value`，CommonAnnotationBeanPostProcessor 解析 `@Resource`）；`dependencyCheck` 非 NONE 时检查未满足的 property；最后 `applyPropertyValues` 由 `BeanDefinitionValueResolver` 深拷贝并解析 `ref`/内部 bean/spEL/类型转换，再 `bw.setPropertyValues(mpvs, true)` 写入：
-
-```java
-	protected void populateBean(String beanName, RootBeanDefinition mbd, @Nullable BeanWrapper bw) {
-		if (bw == null) {
-			if (mbd.hasPropertyValues()) {
-				throw new BeanCreationException(
-						mbd.getResourceDescription(), beanName, "Cannot apply property values to null instance");
-			}
-			else {
-				// Skip property population phase for null instance.
-				return;
-			}
-		}
-
-		if (bw.getWrappedClass().isRecord()) {
-			if (mbd.hasPropertyValues()) {
-				throw new BeanCreationException(
-						mbd.getResourceDescription(), beanName, "Cannot apply property values to a record");
-			}
-			else {
-				// Skip property population phase for records since they are immutable.
-				return;
-			}
-		}
-
-		// Give any InstantiationAwareBeanPostProcessors the opportunity to modify the
-		// state of the bean before properties are set. This can be used, for example,
-		// to support styles of field injection.
-		if (!mbd.isSynthetic() && hasInstantiationAwareBeanPostProcessors()) {
-			for (InstantiationAwareBeanPostProcessor bp : getBeanPostProcessorCache().instantiationAware) {
-				if (!bp.postProcessAfterInstantiation(bw.getWrappedInstance(), beanName)) {
-					return;
-				}
-			}
-		}
-```
-
-```java
-		if (resolvedAutowireMode == AUTOWIRE_BY_NAME || resolvedAutowireMode == AUTOWIRE_BY_TYPE) {
-			MutablePropertyValues newPvs = new MutablePropertyValues(pvs);
-			// Add property values based on autowire by name if applicable.
-			if (resolvedAutowireMode == AUTOWIRE_BY_NAME) {
-				autowireByName(beanName, mbd, bw, newPvs);
-			}
-			// Add property values based on autowire by type if applicable.
-			if (resolvedAutowireMode == AUTOWIRE_BY_TYPE) {
-				autowireByType(beanName, mbd, bw, newPvs);
-			}
-			pvs = newPvs;
-		}
-		if (hasInstantiationAwareBeanPostProcessors()) {
-			if (pvs == null) {
-				pvs = mbd.getPropertyValues();
-			}
-			for (InstantiationAwareBeanPostProcessor bp : getBeanPostProcessorCache().instantiationAware) {
-				PropertyValues pvsToUse = bp.postProcessProperties(pvs, bw.getWrappedInstance(), beanName);
-				if (pvsToUse == null) {
-					return;
-				}
-				pvs = pvsToUse;
-			}
-		}
-
-		boolean needsDepCheck = (mbd.getDependencyCheck() != AbstractBeanDefinition.DEPENDENCY_CHECK_NONE);
-		if (needsDepCheck) {
-			PropertyDescriptor[] filteredPds = filterPropertyDescriptorsForDependencyCheck(bw, mbd.allowCaching);
-			checkDependencies(beanName, mbd, filteredPds, pvs);
-		}
-
-		if (pvs != null) {
-			applyPropertyValues(beanName, mbd, bw, pvs);
-		}
-	}
-```
-
-需要区分三类“注入”的来源：① XML `<property name="userDao" ref="userDao"/>`/`<property value="..."/>` 或 `@Bean` 返回值/`BeanDefinition.propertyValues` 是定义阶段属性；② XML `autowire="byName|byType"` 是 `populateBean` 内部的传统自动装配（`autowireByName` 只补不存在的写属性，`autowireByType` 用 `DependencyDescriptor` 走 `resolveDependency`，会登记 `registerDependentBean` 供销毁顺序）；③ `@Autowired/@Value/@Resource` 是 `InstantiationAwareBeanPostProcessor.postProcessProperties` 在属性填充阶段注入（SP3 详细展开，构造器注入则发生在实例化阶段）；`BeanDefinitionValueResolver.resolveReference` 对 `RuntimeBeanReference` 调用 `getBean`（涉及 early reference/循环依赖，SP4），`resolveInnerBean` 创建内部 bean 定义并递归 `createBean`，内部 bean 的销毁随外层/`DependsOn` 关系管理；`applyPropertyValues` 若 `MutablePropertyValues.isConverted()` 会直接 `setPropertyValues` 跳过重复转换（`put`/`add` 时转换后的缓存优化）。`populateBean` 的异常（如 setter 不可写、类型转换失败、依赖缺失）都会以 `BeanCreationException` 暴露，并保留 property 路径。
-
-一个 XML 属性填充示例：`<bean id="userService" class="demo.UserService"><property name="userDao" ref="userDao"/><property name="timeout" value="3000"/></bean>` 经 `populateBean`：`mbd.getPropertyValues()` 包含 `userDao`（RuntimeBeanReference）与 `timeout`（字符串 "3000"）；若没有 `InstantiationAwareBeanPostProcessor.postProcessProperties` 改写 pvs，`applyPropertyValues` 的 `BeanDefinitionValueResolver` 把 `ref` 解析为 `getBean("userDao")`、把 `"3000"` 通过 `BeanWrapper`/ConversionService 转为 int 后写入 setter；`autowire="byType"` 则对未显式配置的非简单属性调用 `autowireByType`（每个属性一个 `DependencyDescriptor`），若类型有多个候选会受 primary/autowireCandidate/qualifier 规则影响（SP3）；`@Autowired` 字段/方法注入在 `postProcessProperties` 中由 `AutowiredAnnotationBeanPostProcessor` 找到注入点并用 `beanFactory.resolveDependency` 取值，再通过 `BeanWrapper`/反射写入；如果一个 IABPP 的 `postProcessProperties` 返回 null（比如它自己完成了所有注入并希望跳过后续），`populateBean` 立即 return，既不调用后续 IABPP 也不 `applyPropertyValues`——自定义后处理器要谨慎返回 null。`
-
-
-## 四、初始化：Aware、BPP before、afterPropertiesSet、initMethod、BPP after
-
-`initializeBean` 是“属性填充后、bean 可用前”的完整阶段：`invokeAwareMethods` 只处理三个最基础的 Aware（BeanNameAware、BeanClassLoaderAware、BeanFactoryAware）；`ApplicationContextAware`/`EnvironmentAware`/`ResourceLoaderAware`/`ApplicationEventPublisherAware`/`MessageSourceAware`/`ApplicationStartupAware` 由 `ApplicationContextAwareProcessor` 这个 BeanPostProcessor 在 before 阶段调用（SP1 的 `prepareBeanFactory` 注册）；`EmbeddedValueResolverAware` 也由它处理；此外 `BeanPostProcessor` 自身、`ImportAware`、`@PostConstruct` 等通过各自的 BPP 处理；顺序是：Aware 回调 → `postProcessBeforeInitialization`（遍历所有 BPP，任一返回 null 停止并返回前一个结果）→ `invokeInitMethods`（先 `InitializingBean.afterPropertiesSet`，再自定义 init 方法）→ `postProcessAfterInitialization`（遍历 BPP，AOP 自动代理在此发生，返回的可能是包装后的代理）：
-
-```java
-	protected Object initializeBean(String beanName, Object bean, @Nullable RootBeanDefinition mbd) {
-		invokeAwareMethods(beanName, bean);
-
-		Object wrappedBean = bean;
-		if (mbd == null || !mbd.isSynthetic()) {
-			wrappedBean = applyBeanPostProcessorsBeforeInitialization(wrappedBean, beanName);
-		}
-
-		try {
-			invokeInitMethods(beanName, wrappedBean, mbd);
-		}
-		catch (Throwable ex) {
-			throw new BeanCreationException(
-					(mbd != null ? mbd.getResourceDescription() : null), beanName, ex.getMessage(), ex);
-		}
-		if (mbd == null || !mbd.isSynthetic()) {
-			wrappedBean = applyBeanPostProcessorsAfterInitialization(wrappedBean, beanName);
-		}
-
-		return wrappedBean;
-```
-
-```java
-	private void invokeAwareMethods(String beanName, Object bean) {
-		if (bean instanceof Aware) {
-			if (bean instanceof BeanNameAware beanNameAware) {
-				beanNameAware.setBeanName(beanName);
-			}
-			if (bean instanceof BeanClassLoaderAware beanClassLoaderAware) {
-				ClassLoader bcl = getBeanClassLoader();
-				if (bcl != null) {
-					beanClassLoaderAware.setBeanClassLoader(bcl);
-				}
-			}
-			if (bean instanceof BeanFactoryAware beanFactoryAware) {
-				beanFactoryAware.setBeanFactory(AbstractAutowireCapableBeanFactory.this);
-			}
-		}
-	}
-
-	/**
-	 * Give a bean a chance to initialize itself after all its properties are set,
-	 * and a chance to know about its owning bean factory (this object).
-```
-
-```java
-	protected void invokeInitMethods(String beanName, Object bean, @Nullable RootBeanDefinition mbd)
-			throws Throwable {
-
-		boolean isInitializingBean = (bean instanceof InitializingBean);
-		if (isInitializingBean && (mbd == null || !mbd.hasAnyExternallyManagedInitMethod("afterPropertiesSet"))) {
-			if (logger.isTraceEnabled()) {
-				logger.trace("Invoking afterPropertiesSet() on bean with name '" + beanName + "'");
-			}
-			((InitializingBean) bean).afterPropertiesSet();
-		}
-
-		if (mbd != null && bean.getClass() != NullBean.class) {
-			String[] initMethodNames = mbd.getInitMethodNames();
-			if (initMethodNames != null) {
-				for (String initMethodName : initMethodNames) {
-					if (StringUtils.hasLength(initMethodName) &&
-							!(isInitializingBean && "afterPropertiesSet".equals(initMethodName)) &&
-							!mbd.hasAnyExternallyManagedInitMethod(initMethodName)) {
-						invokeCustomInitMethod(beanName, bean, mbd, initMethodName);
-					}
-				}
-			}
-		}
-	}
-
-	/**
-	 * Invoke the specified custom init method on the given bean.
-	 * <p>Called by {@link #invokeInitMethods(String, Object, RootBeanDefinition)}.
-```
-
-```java
-	public Object applyBeanPostProcessorsBeforeInitialization(Object existingBean, String beanName)
-			throws BeansException {
-
-		Object result = existingBean;
-		for (BeanPostProcessor processor : getBeanPostProcessors()) {
-			Object current = processor.postProcessBeforeInitialization(result, beanName);
-			if (current == null) {
-				return result;
-			}
-			result = current;
-		}
-		return result;
-	}
-
-	@Deprecated(since = "6.1")
-	@Override
-	public Object applyBeanPostProcessorsAfterInitialization(Object existingBean, String beanName)
-			throws BeansException {
-
-		Object result = existingBean;
-		for (BeanPostProcessor processor : getBeanPostProcessors()) {
-			Object current = processor.postProcessAfterInitialization(result, beanName);
-			if (current == null) {
-				return result;
-			}
-			result = current;
-		}
-		return result;
-	}
-```
-
-`invokeInitMethods` 的 6.2 新细节：`InitializingBean.afterPropertiesSet` 如果已被外部管理（`mbd.hasAnyExternallyManagedInitMethod("afterPropertiesSet")`，例如 `@PostConstruct`/`InitDestroyAnnotationBeanPostProcessor` 已申报同名外部管理）就跳过，避免重复执行；`initMethodNames` 是数组（6.2 支持多 init 方法），每个方法跳过空串、与 afterPropertiesSet 同名、外部已管理的项；`invokeCustomInitMethod` 找不到目标方法时，`enforceInitMethod=true` 抛 `BeanDefinitionValidationException("Could not find an init method named '...' on bean with name '...'")`，`false`（如 XML default-init-method 继承场景）静默忽略；找到后若 `mbd.isNonPublicAccessAllowed()` 允许非 public 方法，否则只能 public；`ReflectionUtils.makeAccessible` 后 invoke，捕获 `InvocationTargetException` 时解包 `ex.getTargetException()` 抛回，所以在 `initializeBean` 外看到的是业务 init 方法抛出的原始异常（包一层 `BeanCreationException`）；`invokeCustomInitMethod` 目前只支持无参方法（源码 `BeanUtils.findMethod(descriptor.declaringClass(), methodName)` 无参查找）。
-
-这里的 `BeanPostProcessor` 是 SP2 的核心扩展点：`BeanPostProcessor` 默认方法返回 bean 自身；实现可以返回包装对象（AOP 代理、Mockito 代理等），也可以返回 null 短路后续 BPP；`InstantiationAwareBeanPostProcessor` 在实例化前后/属性填充前后提供 `postProcessBeforeInstantiation`、`postProcessAfterInstantiation`、`postProcessProperties`；`SmartInstantiationAwareBeanPostProcessor` 增加 `determineCandidateConstructors`/`getEarlyBeanReference`/`predictBeanType`；`MergedBeanDefinitionPostProcessor.postProcessMergedBeanDefinition` 在实例化后、属性填充前修改定义/缓存注入点；`DestructionAwareBeanPostProcessor.postProcessBeforeDestruction` 在销毁前回调，且 `requiresDestruction` 可仅因它而注册销毁适配器：
-
-```java
-	@Nullable
-	default Object postProcessBeforeInitialization(Object bean, String beanName) throws BeansException {
-		return bean;
-	}
-
-	/**
-	 * Apply this {@code BeanPostProcessor} to the given new bean instance <i>after</i> any bean
-	 * initialization callbacks (like InitializingBean's {@code afterPropertiesSet}
-	 * or a custom init-method). The bean will already be populated with property values.
-	 * The returned bean instance may be a wrapper around the original.
-	 * <p>In case of a FactoryBean, this callback will be invoked for both the FactoryBean
-	 * instance and the objects created by the FactoryBean (as of Spring 2.0). The
-	 * post-processor can decide whether to apply to either the FactoryBean or created
-	 * objects or both through corresponding {@code bean instanceof FactoryBean} checks.
-	 * <p>This callback will also be invoked after a short-circuiting triggered by a
-	 * {@link InstantiationAwareBeanPostProcessor#postProcessBeforeInstantiation} method,
-	 * in contrast to all other {@code BeanPostProcessor} callbacks.
-	 * <p>The default implementation returns the given {@code bean} as-is.
-	 * @param bean the new bean instance
-	 * @param beanName the name of the bean
-	 * @return the bean instance to use, either the original or a wrapped one;
-	 * if {@code null}, no subsequent BeanPostProcessors will be invoked
-	 * @throws org.springframework.beans.BeansException in case of errors
-	 * @see org.springframework.beans.factory.InitializingBean#afterPropertiesSet
-	 * @see org.springframework.beans.factory.FactoryBean
-	 */
-	@Nullable
-	default Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
-		return bean;
-	}
-
+    ctors = mbd.getPreferredConstructors();
+    if (ctors != null) {
+        return autowireConstructor(beanName, mbd, ctors, null);
+    }
+    return instantiateBean(beanName, mbd);
 }
 ```
 
-初始化阶段的经典顺序题（6.2 + Jakarta）：`class Demo implements BeanNameAware, BeanFactoryAware, InitializingBean, DisposableBean { @PostConstruct void post(){} @PreDestroy void pre(){} public void afterPropertiesSet(){} }`，XML/`@Bean(initMethod="customInit")` 配自定义 init 方法时：`BeanNameAware.setBeanName`→`BeanFactoryAware.setBeanFactory`（`invokeAwareMethods`）→`ApplicationContextAwareProcessor` 处理 ApplicationContext 相关 Aware（若实现）→`CommonAnnotationBeanPostProcessor.postProcessBeforeInitialization` 调 `@PostConstruct`→`InitializingBean.afterPropertiesSet`→自定义 `customInit`→`applyBeanPostProcessorsAfterInitialization`（AOP 代理）→（关闭时）`CommonAnnotationBeanPostProcessor.postProcessBeforeDestruction` 调 `@PreDestroy`→`DisposableBean.destroy`（若未外部管理）→`AutoCloseable.close`/自定义 destroy；注意 `@PostConstruct` 依赖 `CommonAnnotationBeanPostProcessor`，Spring 6 只识别 `jakarta.annotation.PostConstruct/PreDestroy`，未引 Jakarta Annotations 或只写 `javax` 注解时不会执行；`initMethod`/`destroyMethod` 不识别注解，它是定义属性；`@Bean(initMethod="...")` 的 init 方法必须在目标 bean 上 public（默认 `nonPublicAccessAllowed` 虽允许非 public，但 `invokeCustomInitMethod` 的 `MethodDescriptor`/`ClassUtils.getPubliclyAccessibleMethodIfPossible` 对非 public 可能要求可访问性；实际遇到找不到先核对方法名和参数）；`InitializingBean` 与 `initMethod` 同时存在是两个独立回调，`@PostConstruct` 在 BPP before 阶段，早于它们。
+instantiateBean 本身很短：调用 getInstantiationStrategy().instantiate(mbd, beanName, this) 得到实例，再包成 BeanWrapperImpl 并 initBeanWrapper（注册 ConversionService 与 PropertyEditor）。默认策略是 CglibSubclassingInstantiationStrategy，普通 Bean 走父类 SimpleInstantiationStrategy 的反射构造器，只有存在 lookup-method/replace-method 或需要 CGLIB 增强的场景才生成子类。这里要了解三个边界：abstract 定义在 checkMergedBeanDefinition（创建前）就会抛 BeanIsAbstractException，不会走到反射；record 没有默认构造器，必须有参数化构造器或 supplier/工厂方法；构造器解析对 nonPublicAccessAllowed（默认 true）与 lenientConstructorResolution（默认 true）敏感，后者允许在多个近似匹配中按参数差异权重选一个，否则可能抛 Ambiguous constructor matches。
+
+以 @Configuration class AppConfig { @Bean UserService userService(UserDao dao) { return new UserService(dao); } } 为例，创建 userService 时定义里的 factoryBeanName=appConfig、factoryMethodName=userService，createBeanInstance 会走 instantiateUsingFactoryMethod。ConstructorResolver 先从容器取 appConfig（full 模式下它是被 CGLIB 增强的配置类 Bean），再反射调用 userService(dao)；参数 dao 在 ConstructorResolver 的参数解析里通过 resolveAutowiredArgument 解析，最终注入工厂方法参数。若 @Bean 是 static 方法，factoryBeanName 为空、beanClass 指向配置类，不需要配置类实例；若工厂方法带 `@Qualifier/@Lazy/@Value`，它们都在参数解析阶段生效（SP3 展开）。工厂方法返回的对象随后仍会进入 populateBean、initializeBean 与销毁注册，所以“@Bean 返回的对象不经过容器生命周期”是错的；不经过容器的是 @Bean 方法体里 new 出来的辅助对象。
+
+构造器解析还会缓存“上次选中的构造器/工厂方法”。mbd.resolvedConstructorOrFactoryMethod 与 constructorArgumentsResolved 在 constructorArgumentLock 下读写：对于每次 getBean 传入不同 args、或合并定义发生变化（如动态 Class 复制）的情况，缓存不能被误用。Spring 6.2 中 6.2 版本的构造器解析仍保留 preparedConstructorArguments 与 resolvedConstructorArguments 两种缓存形态，前者保存尚未解析的 DependencyDescriptor，后者保存已解析参数；对于原型 Bean，每次创建会重新跑参数解析。这个缓存机制解释了为什么原型 Bean 的构造器参数注入不会因为“上次注入过”而跳过重新解析。
+
+## 三、属性填充：populateBean 的三次后置处理与依赖解析
+
+populateBean 发生在实例化之后、初始化之前。它先做空值保护：如果 bw == null，定义有 propertyValues 就抛 Cannot apply property values to null instance，没有就跳过（NullBean 的常见路径）；如果实例是 record，有 propertyValues 就抛 Cannot apply property values to a record，没有也跳过核心属性填充——record 只有构造器注入，没有 setter。之后的步骤有固定顺序：非 synthetic 的 Bean 先执行 InstantiationAwareBeanPostProcessor.postProcessAfterInstantiation，任一返回 false 就立刻 return，跳过整个属性填充；再按 AUTOWIRE_BY_NAME/AUTOWIRE_BY_TYPE 做传统自动装配（autowireByName 只补没有显式值的读写属性，autowireByType 为每个属性构造 DependencyDescriptor 并调用依赖解析，同时登记依赖关系）；随后执行 postProcessProperties 链，当前一个处理器返回的 PropertyValues 非 null 就传给下一个，任一返回 null 则立即 return，跳过剩余的 postProcessProperties 与 applyPropertyValues；需要 dependencyCheck 时检查未满足属性；最后 applyPropertyValues 通过 BeanDefinitionValueResolver 解析 ref、内部 Bean、集合、SpEL 与类型转换，再调用 BeanWrapper.setPropertyValues 写入。
+
+```java
+protected void populateBean(String beanName, RootBeanDefinition mbd, @Nullable BeanWrapper bw) {
+    if (bw == null) {
+        if (mbd.hasPropertyValues()) {
+            throw new BeanCreationException(mbd.getResourceDescription(), beanName,
+                    "Cannot apply property values to null instance");
+        }
+        else {
+            return;
+        }
+    }
+
+    if (bw.getWrappedClass().isRecord()) {
+        if (mbd.hasPropertyValues()) {
+            throw new BeanCreationException(mbd.getResourceDescription(), beanName,
+                    "Cannot apply property values to a record");
+        }
+        else {
+            return;
+        }
+    }
+
+    if (!mbd.isSynthetic() && hasInstantiationAwareBeanPostProcessors()) {
+        for (InstantiationAwareBeanPostProcessor bp : getBeanPostProcessorCache().instantiationAware) {
+            if (!bp.postProcessAfterInstantiation(bw.getWrappedInstance(), beanName)) {
+                return;
+            }
+        }
+    }
+
+    PropertyValues pvs = (mbd.hasPropertyValues() ? mbd.getPropertyValues() : null);
+    int resolvedAutowireMode = mbd.getResolvedAutowireMode();
+    if (resolvedAutowireMode == AUTOWIRE_BY_NAME || resolvedAutowireMode == AUTOWIRE_BY_TYPE) {
+        MutablePropertyValues newPvs = new MutablePropertyValues(pvs);
+        if (resolvedAutowireMode == AUTOWIRE_BY_NAME) {
+            autowireByName(beanName, mbd, bw, newPvs);
+        }
+        if (resolvedAutowireMode == AUTOWIRE_BY_TYPE) {
+            autowireByType(beanName, mbd, bw, newPvs);
+        }
+        pvs = newPvs;
+    }
+
+    if (hasInstantiationAwareBeanPostProcessors()) {
+        if (pvs == null) {
+            pvs = mbd.getPropertyValues();
+        }
+        for (InstantiationAwareBeanPostProcessor bp : getBeanPostProcessorCache().instantiationAware) {
+            PropertyValues pvsToUse = bp.postProcessProperties(pvs, bw.getWrappedInstance(), beanName);
+            if (pvsToUse == null) {
+                return;
+            }
+            pvs = pvsToUse;
+        }
+    }
+
+    // ... dependencyCheck 省略：needsDepCheck 时 checkDependencies(...)
+    if (pvs != null) {
+        applyPropertyValues(beanName, mbd, bw, pvs);
+    }
+}
+```
+
+这里要区分三类“注入”的来源和发生时机。第一类是 XML &lt;property&gt;/@Bean 返回值写入的定义属性：它们先进入 MutablePropertyValues，到 applyPropertyValues 才解析。第二类是 XML autowire="byName&#124;byType"：它们在 populateBean 内部通过 autowireByName/autowireByType 解析，比 @Autowired 早，但仍早于 applyPropertyValues 对显式属性的写入；两者可能互相影响，显式属性值优先于按名/按类型补入的值。第三类是 @Autowired/@Value/@Resource：AutowiredAnnotationBeanPostProcessor 与 CommonAnnotationBeanPostProcessor 的 postProcessProperties 在 applyPropertyValues 之前执行，直接把值写入字段或调用方法；@Autowired 构造器注入则在更早的 createBeanInstance 阶段完成。一个 Bean 可以同时有构造器注入（不可变依赖）与字段注入（可选依赖），理解这个分层才能解释“为什么字段注入发生在 @PostConstruct 之前”。
+
+applyPropertyValues 的顺序细节也值得知道。BeanDefinitionValueResolver 对 RuntimeBeanReference 调 getBean 解析目标（可能触发 early reference，属于循环依赖路径，SP4 展开）；对 InnerBeanDefinition 创建一个内部 Bean 定义并递归 createBean，内部 Bean 不进入定义表、不单独暴露为可 getBean 的名称，但它的销毁与依赖关系会随外层或 dependsOn 管理；对 ManagedList/ManagedMap/ManagedSet/ManagedArray 递归解析每个元素；对字符串则通过 TypeConverter 做类型转换。`MutablePropertyValues.isConverted()` 为 true 时会跳过重复转换再写入，这是一种性能优化。任何 setter 不存在、属性只读、类型转换失败都会以 BeanCreationException 暴露，并保留 property 路径与目标类型。
+
+一个 XML 属性填充例子：&lt;bean id="userService" class="demo.UserService"&gt;&lt;property name="userDao" ref="userDao"/&gt;&lt;property name="timeout" value="3000"/&gt;&lt;/bean&gt; 在 populateBean 中拿到 userDao（RuntimeBeanReference）与 timeout（字符串），applyPropertyValues 解析 ref 得到 getBean("userDao")，把 "3000" 通过 BeanWrapper/ConversionService 转成 int 后调用 setter。autowire="byType" 的实现会对每个未显式配置的非简单属性构造 DependencyDescriptor，如果同一类型有多个候选，会受 primary、autowireCandidate、@Qualifier 规则影响（SP3）。如果某个 InstantiationAwareBeanPostProcessor.postProcessProperties 返回 null，populateBean 会直接 return，不会执行后续处理器，也不会 applyPropertyValues——自定义注入处理器要特别小心这个返回值语义。
+
+## 四、初始化：Aware、BPP before、afterPropertiesSet、initMethod、BPP after
+
+initializeBean 是“属性填充后、Bean 可用前”的收口阶段。它先 invokeAwareMethods 处理三个最基础的 Aware：BeanNameAware、BeanClassLoaderAware、BeanFactoryAware；其余 ApplicationContextAware、EnvironmentAware、ResourceLoaderAware、ApplicationEventPublisherAware、MessageSourceAware、ApplicationStartupAware、EmbeddedValueResolverAware 由 ApplicationContextAwareProcessor 这个 BPP 在 before 阶段处理（SP1 的 prepareBeanFactory 已经注册了它）。然后，如果 Bean 不是 synthetic，执行 applyBeanPostProcessorsBeforeInitialization：按注册顺序遍历 BPP，每个 postProcessBeforeInitialization 返回当前对象，若返回 null 就终止链并返回上一个非 null 结果；CommonAnnotationBeanPostProcessor 在这一步调用 @PostConstruct。接着 invokeInitMethods：若 Bean 实现 InitializingBean 且 afterPropertiesSet 没有被外部管理，就调用它；然后遍历 mbd.getInitMethodNames()，跳过空值、跳过与 afterPropertiesSet 同名的方法、跳过已被外部管理的方法，调用自定义 init 方法。最后，如果非 synthetic，执行 applyBeanPostProcessorsAfterInitialization，AOP 自动代理通常在这里生成代理，返回的可能是包装后的对象；某次返回 null 同样会终止并保留上一个结果。
+
+```java
+protected Object initializeBean(String beanName, Object bean, @Nullable RootBeanDefinition mbd) {
+    invokeAwareMethods(beanName, bean);
+
+    Object wrappedBean = bean;
+    if (mbd == null || !mbd.isSynthetic()) {
+        wrappedBean = applyBeanPostProcessorsBeforeInitialization(wrappedBean, beanName);
+    }
+
+    try {
+        invokeInitMethods(beanName, wrappedBean, mbd);
+    }
+    catch (Throwable ex) {
+        throw new BeanCreationException(
+                (mbd != null ? mbd.getResourceDescription() : null), beanName, ex.getMessage(), ex);
+    }
+    if (mbd == null || !mbd.isSynthetic()) {
+        wrappedBean = applyBeanPostProcessorsAfterInitialization(wrappedBean, beanName);
+    }
+    return wrappedBean;
+}
+```
+
+invokeInitMethods 里有 6.2 的重要细节：initMethodNames 是数组，源起 @Bean(initMethod) 与 XML init-method 的合并；mbd.hasAnyExternallyManagedInitMethod("afterPropertiesSet") 用于避免同一个初始化动作被 @PostConstruct 与 InitializingBean 执行两次——@PostConstruct 的处理器会在 postProcessMergedBeanDefinition 阶段把对应方法登记为外部管理，invokeInitMethods 看到同名方法时跳过；自定义 init 方法找不到时，若 enforceInitMethod 为 true 抛 BeanDefinitionValidationException("Could not find an init method named '...' on bean with name '...'")，为 false（例如 XML default-init-method 继承场景）则静默忽略；方法调用捕获 InvocationTargetException 时解包出业务异常，再被 initializeBean 包成 BeanCreationException；当前实现只支持无参 init 方法。nonPublicAccessAllowed 默认 true，允许调用非 public 方法，但方法名与签名必须匹配。
+
+一个完整的初始化顺序例子：class Demo implements BeanNameAware, BeanFactoryAware, InitializingBean, DisposableBean { @PostConstruct void post(){} @PreDestroy void pre(){} public void afterPropertiesSet(){} }，同时用 XML init-method="customInit" 或 @Bean(initMethod="customInit") 指定自定义初始化，实际顺序是：BeanNameAware.setBeanName→BeanFactoryAware.setBeanFactory（invokeAwareMethods）→ApplicationContextAwareProcessor 处理其它 Aware（若有）→CommonAnnotationBeanPostProcessor.postProcessBeforeInitialization 调 @PostConstruct→InitializingBean.afterPropertiesSet→customInit→applyBeanPostProcessorsAfterInitialization（AOP 代理）→运行期使用→关闭时 CommonAnnotationBeanPostProcessor.postProcessBeforeDestruction 调 @PreDestroy→DisposableBean.destroy（未被外部管理时）→AutoCloseable.close 或自定义 destroy 方法。这里有两个常见误解：@PostConstruct 依赖 CommonAnnotationBeanPostProcessor，Spring 6 只识别 `jakarta.annotation.PostConstruct/PreDestroy`，不引 Jakarta Annotations 或仍用 javax 注解不会执行；init-method/destroy-method 是定义属性，不依赖注解，但方法必须无参且名字精确匹配。
+
+BeanPostProcessor 是这条链上最关键的扩展点，理解它的接口谱系很重要。BeanPostProcessor 的默认 before/after 都返回 Bean 自身，实现可以返回包装对象，也可以返回 null 短路。InstantiationAwareBeanPostProcessor 多了三个时机：postProcessBeforeInstantiation（实例化前返回代理即可短路整个 doCreateBean）、postProcessAfterInstantiation（属性填充前返回 false 可跳过填充）、postProcessProperties（返回 null 跳过属性应用）。SmartInstantiationAwareBeanPostProcessor 增加 determineCandidateConstructors、getEarlyBeanReference、predictBeanType，构造器注入候选与提前引用都靠它。MergedBeanDefinitionPostProcessor.postProcessMergedBeanDefinition 在实例化后、属性填充前修改定义或缓存注入点。DestructionAwareBeanPostProcessor.postProcessBeforeDestruction 在销毁前执行，而且 requiresDestruction 判断时它会作为一个独立条件：即使 Bean 没有 DisposableBean、没有推断出 destroy 方法，只要有适用的 DestructionAware BPP，也会注册销毁适配器。这些接口的返回值就是生命周期的开关，写自定义 BPP 时最先要想清楚的是“返回 null/false 会阻断哪条链”。
+
+程序化注册与自动检测的 BPP 还有排序差异：由 ApplicationContext 自动检测到的 BPP 会按 PriorityOrdered、Ordered 排序；直接 beanFactory.addBeanPostProcessor 添加的按注册顺序应用，不走排序接口；@Order 注解对 BPP 不生效，要排序必须实现 PriorityOrdered/Ordered。这解释了为什么有时“加了 @Order 却没有按预期顺序执行”，以及为什么 registerBeanPostProcessors 阶段和 addBeanPostProcessor 阶段的顺序规则不同。
 
 ## 五、销毁：DisposableBeanAdapter、推断 close/shutdown 与销毁顺序
 
-`doCreateBean` 末尾 `registerDisposableBeanIfNecessary(beanName, bean, mbd)` 只在 `!mbd.isPrototype()` 且 `requiresDestruction(bean, mbd)` 时注册：`requiresDestruction` = bean 非 `NullBean` 且（`DisposableBeanAdapter.hasDestroyMethod(bean,mbd)`（bean 是 DisposableBean 或 `inferDestroyMethodsIfNecessary` 非 null）或存在适用于该 bean 的 `DestructionAwareBeanPostProcessor`）；singleton 调 `registerDisposableBean(beanName, new DisposableBeanAdapter(bean,beanName,mbd,destructionAware))`（存进 `DefaultSingletonBeanRegistry.disposableBeans` LinkedHashMap）；自定义 scope 调 `scope.registerDestructionCallback(...)`；prototype 不注册（容器关闭不会销毁 prototype，但 `ConfigurableBeanFactory.destroyBean(beanName, bean)`/`destroyScopedBean` 可手动销毁；业务中 prototype 持有资源时要自行释放）：
+doCreateBean 末尾的 registerDisposableBeanIfNecessary 只在“不是 prototype 且 requiresDestruction 为 true”时注册。“需要销毁”的条件有三类：Bean 是 DisposableBean；或 inferDestroyMethodsIfNecessary 返回了 destroy 方法；或存在适用于该 Bean 的 DestructionAwareBeanPostProcessor。单例注册为 DisposableBeanAdapter 并放入 DefaultSingletonBeanRegistry.disposableBeans（LinkedHashMap，保留注册顺序）；自定义 scope 调 scope.registerDestructionCallback；prototype 不注册，容器关闭时不会自动销毁。如果 prototype 持有连接、线程池等资源，必须在业务代码里手动 destroyBean 或自己管理；@PreDestroy 对 prototype 也不会自动触发（除非手动销毁）。
+
+销毁适配器的推断逻辑是 6.2 里容易被忽略但很实用的一段。@Bean 的 destroyMethod 默认值不是空，而是 AbstractBeanDefinition.INFER_METHOD（字符串 "(inferred)"）；XML destroy-method="(inferred)" 等价。推断条件是：destroyMethod 为 INFER，或者为 null 且 Bean 是 AutoCloseable/ExecutorService；但若 Bean 实现了 DisposableBean，则不做推断（DisposableBean.destroy 已经够用）。推断优先级是：ExecutorService 优先 shutdown；但若该类的 close() 不是 ExecutorService 自带的默认实现（即子类自己实现了 close），改用 close，以避免 JDK 19+ 的 AutoCloseable.close() 默认实现无限等待任务终止的问题；AutoCloseable 直接 close；否则先找 public 无参 close，再找 shutdown；都找不到就记为空串（无销毁方法）。destroyMethod="" 显式禁用推断。
 
 ```java
-	protected void registerDisposableBeanIfNecessary(String beanName, Object bean, RootBeanDefinition mbd) {
-		if (!mbd.isPrototype() && requiresDestruction(bean, mbd)) {
-			if (mbd.isSingleton()) {
-				// Register a DisposableBean implementation that performs all destruction
-				// work for the given bean: DestructionAwareBeanPostProcessors,
-				// DisposableBean interface, custom destroy method.
-				registerDisposableBean(beanName, new DisposableBeanAdapter(
-						bean, beanName, mbd, getBeanPostProcessorCache().destructionAware));
-			}
-			else {
-				// A bean with a custom scope...
-				Scope scope = this.scopes.get(mbd.getScope());
-				if (scope == null) {
-					throw new IllegalStateException("No Scope registered for scope name '" + mbd.getScope() + "'");
-				}
-				scope.registerDestructionCallback(beanName, new DisposableBeanAdapter(
-						bean, beanName, mbd, getBeanPostProcessorCache().destructionAware));
+static String[] inferDestroyMethodsIfNecessary(Class<?> target, RootBeanDefinition beanDefinition) {
+    String[] destroyMethodNames = beanDefinition.getDestroyMethodNames();
+    if (destroyMethodNames != null && destroyMethodNames.length > 1) {
+        return destroyMethodNames;
+    }
+
+    String destroyMethodName = beanDefinition.resolvedDestroyMethodName;
+    if (destroyMethodName == null) {
+        destroyMethodName = beanDefinition.getDestroyMethodName();
+        boolean autoCloseable = AutoCloseable.class.isAssignableFrom(target);
+        boolean executorService = ExecutorService.class.isAssignableFrom(target);
+        if (AbstractBeanDefinition.INFER_METHOD.equals(destroyMethodName) ||
+                (destroyMethodName == null && (autoCloseable || executorService))) {
+            destroyMethodName = null;
+            if (!(DisposableBean.class.isAssignableFrom(target))) {
+                if (executorService) {
+                    destroyMethodName = SHUTDOWN_METHOD_NAME;
+                    try {
+                        if (target.getMethod(CLOSE_METHOD_NAME).getDeclaringClass() != ExecutorService.class) {
+                            destroyMethodName = CLOSE_METHOD_NAME;
+                        }
+                    }
+                    catch (NoSuchMethodException ex) {
+                        // 保持 shutdown()
+                    }
+                }
+                else if (autoCloseable) {
+                    destroyMethodName = CLOSE_METHOD_NAME;
+                }
+                else {
+                    // 先查 public close()，再查 public shutdown()
+                }
+            }
+        }
+    }
+    return (destroyMethodName != null ? new String[] {destroyMethodName} : null);
+}
 ```
 
-```java
-	 * @see #invokeCustomInitMethod
-	 */
-	protected void invokeInitMethods(String beanName, Object bean, @Nullable RootBeanDefinition mbd)
-			throws Throwable {
+销毁方法本身的解析在 DisposableBeanAdapter 构造器里完成：构造时先决定 invokeDisposableBean（Bean 实现 DisposableBean 且 destroy 没有被外部管理），再得到 destroyMethodNames；如果名字与 DisposableBean.destroy 重复、或已被外部管理，则不重复调用；若 Bean 是 AutoCloseable 且第一个 destroy 方法名是 close，则设置 invokeAutoCloseable，销毁时直接调 close()；否则逐个 determineDestroyMethod 查找方法，要求无参或只有一个 boolean 参数（传 true），参数多于一个或单参不是 boolean 会抛 BeanDefinitionValidationException；找不到时按 enforceDestroyMethod 抛异常或忽略。`@Bean(initMethod=...)` 与 @Bean(destroyMethod=...) 的属性由 SP1 的 ConfigurationClassBeanDefinitionReader 写入定义，不是运行时注解扫描来的。
 
-		boolean isInitializingBean = (bean instanceof InitializingBean);
-		if (isInitializingBean && (mbd == null || !mbd.hasAnyExternallyManagedInitMethod("afterPropertiesSet"))) {
-			if (logger.isTraceEnabled()) {
-				logger.trace("Invoking afterPropertiesSet() on bean with name '" + beanName + "'");
-			}
-			((InitializingBean) bean).afterPropertiesSet();
-		}
-```
+销毁执行顺序是：DestructionAwareBeanPostProcessor.postProcessBeforeDestruction（@PreDestroy 在这里）→DisposableBean.destroy→AutoCloseable.close（若 invokeAutoCloseable）或逐个自定义销毁方法。postProcessBeforeDestruction 抛出的异常会向上抛；DisposableBean.destroy、AutoCloseable.close、自定义 destroy 方法抛出的异常会被 catch 并只记 warn（日志级别是 warn，debug 时带堆栈），然后继续执行后续销毁方法。自定义销毁方法若返回 Future，会 get() 等待完成；若返回 reactive 类型且 classpath 有 reactive-streams，会通过 ReactiveDestroyMethodHandler.await 等待；异常解包 InvocationTargetException/ExecutionException 后记录。这个“失败继续”的策略保证一个 Bean 的清理异常不会阻止其他 Bean 释放资源，但也意味着业务不应依赖销毁异常向上传播。
 
-`DisposableBeanAdapter` 构造器：`invokeDisposableBean = bean instanceof DisposableBean && !mbd.hasAnyExternallyManagedDestroyMethod("destroy")`；`inferDestroyMethodsIfNecessary(beanClass, mbd)` 得到 `destroyMethodNames`（显式列表或推断）；若列表非空且不是与 DisposableBean 重复/已被外部管理的 `destroy` 且不触发 AutoCloseable 分支，则把方法解析为 `destroyMethods`：每个方法必须无参或单 boolean 参数，多于一个参数/非 boolean 单参抛 `BeanDefinitionValidationException`，找不到且 `enforceDestroyMethod=true` 抛 `BeanDefinitionValidationException("Could not find a destroy method named '...' on bean with name '...'")`；`invokeAutoCloseable = bean instanceof AutoCloseable && "close".equals(destroyMethodNames[0])` 则销毁时直接调 `AutoCloseable.close()`，否则逐个自定义方法；构造器最后 `filterPostProcessors` 过滤适用的 `DestructionAwareBeanPostProcessor`：
+销毁顺序由 DefaultSingletonBeanRegistry 控制。disposableBeans 是 LinkedHashMap，destroySingletons 先把 singletonsCurrentlyInDestruction 置 true，再取 key 快照并**倒序**遍历调用 destroySingleton；destroySingleton 会先递归销毁依赖它的 Bean（dependentBeanMap 中记录的依赖方），再销毁自身。因此后注册的单例先销毁，依赖方先于被依赖方销毁；常见现象是 Controller/Service 先销毁，DataSource/连接池最后销毁。destroySingletons 还会清空 containedBeanMap、dependentBeanMap、dependenciesForBeanMap 与单例缓存。容器关闭（context.close()）或 refresh 失败（destroyBeans）触发 destroySingletons；JVM 退出默认不会自动调用 close，需要 context.registerShutdownHook()，Spring Boot 默认会注册。destroyBean(beanName, bean)、destroyScopedBean 这类方法用于手动销毁 prototype 或自定义 scope 中的对象。
 
-```java
-	public DisposableBeanAdapter(Object bean, String beanName, RootBeanDefinition beanDefinition,
-			List<DestructionAwareBeanPostProcessor> postProcessors) {
-
-		Assert.notNull(bean, "Disposable bean must not be null");
-		this.bean = bean;
-		this.beanName = beanName;
-		this.nonPublicAccessAllowed = beanDefinition.isNonPublicAccessAllowed();
-		this.invokeDisposableBean = (bean instanceof DisposableBean &&
-				!beanDefinition.hasAnyExternallyManagedDestroyMethod(DESTROY_METHOD_NAME));
-
-		String[] destroyMethodNames = inferDestroyMethodsIfNecessary(bean.getClass(), beanDefinition);
-		if (!ObjectUtils.isEmpty(destroyMethodNames) &&
-				!(this.invokeDisposableBean && DESTROY_METHOD_NAME.equals(destroyMethodNames[0])) &&
-				!beanDefinition.hasAnyExternallyManagedDestroyMethod(destroyMethodNames[0])) {
-
-			this.invokeAutoCloseable =
-					(bean instanceof AutoCloseable && CLOSE_METHOD_NAME.equals(destroyMethodNames[0]));
-			if (!this.invokeAutoCloseable) {
-				this.destroyMethodNames = destroyMethodNames;
-				List<Method> destroyMethods = new ArrayList<>(destroyMethodNames.length);
-				for (String destroyMethodName : destroyMethodNames) {
-					Method destroyMethod = determineDestroyMethod(destroyMethodName);
-					if (destroyMethod == null) {
-						if (beanDefinition.isEnforceDestroyMethod()) {
-							throw new BeanDefinitionValidationException("Could not find a destroy method named '" +
-									destroyMethodName + "' on bean with name '" + beanName + "'");
-						}
-					}
-					else {
-						if (destroyMethod.getParameterCount() > 0) {
-							Class<?>[] paramTypes = destroyMethod.getParameterTypes();
-							if (paramTypes.length > 1) {
-								throw new BeanDefinitionValidationException("Method '" + destroyMethodName + "' of bean '" +
-										beanName + "' has more than one parameter - not supported as destroy method");
-							}
-```
-
-```java
-	static String[] inferDestroyMethodsIfNecessary(Class<?> target, RootBeanDefinition beanDefinition) {
-		String[] destroyMethodNames = beanDefinition.getDestroyMethodNames();
-		if (destroyMethodNames != null && destroyMethodNames.length > 1) {
-			return destroyMethodNames;
-		}
-
-		String destroyMethodName = beanDefinition.resolvedDestroyMethodName;
-		if (destroyMethodName == null) {
-			destroyMethodName = beanDefinition.getDestroyMethodName();
-			boolean autoCloseable = AutoCloseable.class.isAssignableFrom(target);
-			boolean executorService = ExecutorService.class.isAssignableFrom(target);
-			if (AbstractBeanDefinition.INFER_METHOD.equals(destroyMethodName) ||
-					(destroyMethodName == null && (autoCloseable || executorService))) {
-				// Only perform destroy method inference in case of the bean
-				// not explicitly implementing the DisposableBean interface
-				destroyMethodName = null;
-				if (!(DisposableBean.class.isAssignableFrom(target))) {
-					if (executorService) {
-						destroyMethodName = SHUTDOWN_METHOD_NAME;
-						try {
-							// On JDK 19+, avoid the ExecutorService-level AutoCloseable default implementation
-							// which awaits task termination for 1 day, even for delayed tasks such as cron jobs.
-							// Custom close() implementations in ExecutorService subclasses are still accepted.
-							if (target.getMethod(CLOSE_METHOD_NAME).getDeclaringClass() != ExecutorService.class) {
-								destroyMethodName = CLOSE_METHOD_NAME;
-```
-
-```java
-							}
-						}
-						catch (NoSuchMethodException ex) {
-							// Ignore - stick with shutdown()
-						}
-					}
-					else if (autoCloseable) {
-						destroyMethodName = CLOSE_METHOD_NAME;
-					}
-					else {
-						try {
-							destroyMethodName = target.getMethod(CLOSE_METHOD_NAME).getName();
-						}
-						catch (NoSuchMethodException ex) {
-							try {
-								destroyMethodName = target.getMethod(SHUTDOWN_METHOD_NAME).getName();
-							}
-							catch (NoSuchMethodException ex2) {
-```
-
-推断规则（6.2.19）：`@Bean` 的 `destroyMethod` 默认是 `AbstractBeanDefinition.INFER_METHOD`（`"(inferred)"`），XML `<bean destroy-method="(inferred)">` 等价；当 `destroyMethodName` 是 INFER，或为 null 且 bean 是 `AutoCloseable`/`ExecutorService` 时执行推断，但若 bean 已经实现 `DisposableBean` 则**不推断**（`DisposableBean.destroy` 已经够用）；推断优先级：`ExecutorService` → 优先 `shutdown`（若 `close()` 不是 `ExecutorService` 自带的默认实现则改用 `close`，避免 JDK19+ `AutoCloseable.close` 等任务一天的问题）；`AutoCloseable` → `close`；否则尝试 `getMethod("close")`，再 `getMethod("shutdown")`，都没有则 `resolvedDestroyMethodName=""`；`destroyMethod=""` 禁用推断；显式 `@Bean(destroyMethod="close")` 或 XML `destroy-method` 直接走 `determineDestroyMethod`（先查 bean 类，再查接口，找不到按 `enforceDestroyMethod` 抛错/忽略）；`@Bean(initMethod="")` 默认空串，不调用自定义 init 方法，`@Bean(initMethod="init")` 对应 `initMethodNames`。
-
-`DisposableBeanAdapter.destroy()`：先对每个适用的 `DestructionAwareBeanPostProcessor` 调 `postProcessBeforeDestruction(bean,beanName)`（`@PreDestroy` 由 `CommonAnnotationBeanPostProcessor` 在这里执行；此阶段异常会向上抛？源码未 catch，销毁调用方会收到）；然后 `invokeDisposableBean` 时调 `DisposableBean.destroy()`（catch `Throwable` 只 warn，继续）；`invokeAutoCloseable` 时调 `AutoCloseable.close()`（catch warn）；否则若有 `destroyMethods` 逐个 `invokeCustomDestroyMethod`（方法可无参或传 `Boolean.TRUE` 的 boolean 参数；返回 `Future` 则 `get()` 等完成；返回 reactive 类型则 reactive-streams 在 classpath 时 `ReactiveDestroyMethodHandler.await` 等待；`InvocationTargetException`/`ExecutionException` 取 cause 记录 warn，其它 Throwable 记录 warn）；销毁多个方法时即使一个失败也会继续后续方法（日志 warn）；`DefaultSingletonBeanRegistry.destroySingletons` 先把 `singletonsCurrentlyInDestruction=true`，快照 `disposableBeans.keySet()` **倒序**遍历 `destroySingleton`（后注册先销毁，保证依赖方先于被依赖方销毁；`destroySingleton` 会先销毁依赖它的 bean 再销毁自身），然后清空 contained/dependent 依赖表和单例缓存：
-
-```java
-	public void destroy() {
-		if (!CollectionUtils.isEmpty(this.beanPostProcessors)) {
-			for (DestructionAwareBeanPostProcessor processor : this.beanPostProcessors) {
-				processor.postProcessBeforeDestruction(this.bean, this.beanName);
-			}
-		}
-
-		if (this.invokeDisposableBean) {
-			if (logger.isTraceEnabled()) {
-				logger.trace("Invoking destroy() on bean with name '" + this.beanName + "'");
-			}
-			try {
-				((DisposableBean) this.bean).destroy();
-			}
-			catch (Throwable ex) {
-				if (logger.isWarnEnabled()) {
-					String msg = "Invocation of destroy method failed on bean with name '" + this.beanName + "'";
-					if (logger.isDebugEnabled()) {
-						// Log at warn level like below but add the exception stacktrace only with debug level
-						logger.warn(msg, ex);
-					}
-					else {
-						logger.warn(msg + ": " + ex);
-					}
-				}
-			}
-		}
-
-		if (this.invokeAutoCloseable) {
-			if (logger.isTraceEnabled()) {
-				logger.trace("Invoking close() on bean with name '" + this.beanName + "'");
-```
-
-```java
-			}
-			try {
-				((AutoCloseable) this.bean).close();
-			}
-			catch (Throwable ex) {
-				if (logger.isWarnEnabled()) {
-					String msg = "Invocation of close method failed on bean with name '" + this.beanName + "'";
-					if (logger.isDebugEnabled()) {
-						// Log at warn level like below but add the exception stacktrace only with debug level
-						logger.warn(msg, ex);
-					}
-					else {
-						logger.warn(msg + ": " + ex);
-					}
-				}
-			}
-		}
-		else if (this.destroyMethods != null) {
-			for (Method destroyMethod : this.destroyMethods) {
-				invokeCustomDestroyMethod(destroyMethod);
-			}
-		}
-		else if (this.destroyMethodNames != null) {
-			for (String destroyMethodName : this.destroyMethodNames) {
-				Method destroyMethod = determineDestroyMethod(destroyMethodName);
-				if (destroyMethod != null) {
-					destroyMethod = ClassUtils.getPubliclyAccessibleMethodIfPossible(destroyMethod, this.bean.getClass());
-					invokeCustomDestroyMethod(destroyMethod);
-				}
-			}
-```
-
-```java
-
-	/** Creation-time registry of singleton factories: bean name to ObjectFactory. */
-	private final Map<String, ObjectFactory<?>> singletonFactories = new ConcurrentHashMap<>(16);
-
-	/** Custom callbacks for singleton creation/registration. */
-	private final Map<String, Consumer<Object>> singletonCallbacks = new ConcurrentHashMap<>(16);
-
-	/** Cache of early singleton objects: bean name to bean instance. */
-	private final Map<String, Object> earlySingletonObjects = new ConcurrentHashMap<>(16);
-
-	/** Set of registered singletons, containing the bean names in registration order. */
-	private final Set<String> registeredSingletons = Collections.synchronizedSet(new LinkedHashSet<>(256));
-
-	/** Names of beans that are currently in creation. */
-	private final Set<String> singletonsCurrentlyInCreation = ConcurrentHashMap.newKeySet(16);
-
-	/** Names of beans currently excluded from in creation checks. */
-	private final Set<String> inCreationCheckExclusions = ConcurrentHashMap.newKeySet(16);
-
-	/** Specific lock for lenient creation tracking. */
-	private final Lock lenientCreationLock = new ReentrantLock();
-
-	/** Specific lock condition for lenient creation tracking. */
-	private final Condition lenientCreationFinished = this.lenientCreationLock.newCondition();
-
-	/** Names of beans that are currently in lenient creation. */
-	private final Set<String> singletonsInLenientCreation = new HashSet<>();
-
-	/** Map from one creation thread waiting on a lenient creation thread. */
-	private final Map<Thread, Thread> lenientWaitingThreads = new HashMap<>();
-
-	/** Map from bean name to actual creation thread for currently created beans. */
-	private final Map<String, Thread> currentCreationThreads = new ConcurrentHashMap<>();
-```
-
-```java
-	public void destroySingletons() {
-		if (logger.isTraceEnabled()) {
-			logger.trace("Destroying singletons in " + this);
-		}
-		this.singletonsCurrentlyInDestruction = true;
-
-		String[] disposableBeanNames;
-		synchronized (this.disposableBeans) {
-			disposableBeanNames = StringUtils.toStringArray(this.disposableBeans.keySet());
-		}
-		for (int i = disposableBeanNames.length - 1; i >= 0; i--) {
-			destroySingleton(disposableBeanNames[i]);
-		}
-
-		this.containedBeanMap.clear();
-		this.dependentBeanMap.clear();
-		this.dependenciesForBeanMap.clear();
-
-		this.singletonLock.lock();
-		try {
-			clearSingletonCache();
-		}
-		finally {
-			this.singletonLock.unlock();
-		}
-	}
-
-```
-
-需要记住的销毁边界：`DefaultSingletonBeanRegistry` 维护 `singletonObjects`（成品）/`singletonFactories`（ObjectFactory 工厂，三级缓存之一）/`earlySingletonObjects`（提前暴露的原始/早期引用）/`registeredSingletons`（注册顺序）/`disposableBeans`（销毁适配器）/`dependentBeanMap`（依赖关系，用于销毁顺序与循环依赖检测）；`destroySingletons` 只在 context 关闭/refresh 失败时触发（SP1 的 `destroyBeans`），而 `destroyBean` 用于手动销毁 prototype/外部对象；`@PreDestroy` 并不是 `DisposableBean` 接口的一部分，而是在 DestructionAwareBeanPostProcessor 中执行，且对于 prototype，容器不会自动调用 `@PreDestroy`（除非手动 `destroyBean`），`@Bean(destroyMethod)` 的默认推断只针对由容器管理的 bean（singleton 或 custom scope 注册了 destruction callback）。
-
-销毁顺序与资源和依赖的对应关系：`DefaultSingletonBeanRegistry` 的 `disposableBeans` 是 LinkedHashMap，`destroySingletons` 逆序遍历其 key 快照（后注册先销毁）；`registerDependentBean(dep, beanName)` 记录“beanName 依赖 dep”，`destroySingleton` 会先递归销毁依赖它的 bean（依赖方先于被依赖方），所以常见现象是 Controller/Service 先销毁、DataSource/连接池最后销毁；容器关闭（`context.close()`）或刷新失败 `destroyBeans()` 触发 `destroySingletons`，而 `JVM shutdown` 需要 `ConfigurableApplicationContext.registerShutdownHook()`（Spring Boot 默认注册）或自行 `close`。对 `ExecutorService` 类型的 bean，`@Bean` 默认推断 destroy 为 `shutdown`（6.2 避免 JDK19+ 的 `AutoCloseable.close()` 默认实现等任务一天；若子类覆盖 close 才用 close）；`CompletableFuture`/自定义 `close` 返回 `Future` 时 `DisposableBeanAdapter` 会等待完成，reactive 返回（如 `Publisher`/`Mono`）有 reactive-streams 时等待；销毁方法可带单个 boolean 参数（传 `true` 表示强制），不能有更多参数；`prototype`/`request`/`session` 等非 singleton 的销毁要由 `destroyBean`/`Scope` 回调处理，`@PreDestroy` 对 prototype 容器不自动调用（手动 `destroyBean(beanName, bean)` 才会走 `DisposableBeanAdapter`）。`@Bean(destroyMethod="")` 明确关闭推断和自定义销毁，用于不想让容器调用 close/shutdown 的 bean。
+这里必须区分三个容易混淆的对象：singletonObjects 存最终成品单例；singletonFactories 存 ObjectFactory（三级缓存，SP4 展开）；earlySingletonObjects 存已提前暴露的早期引用；而 disposableBeans 存的是销毁适配器，只在需要销毁时存在。@PreDestroy 不属于 DisposableBean 接口，它由 DestructionAwareBeanPostProcessor 调用；@Bean(destroyMethod) 的默认推断只针对容器管理的 singleton 或注册了 destruction callback 的自定义 scope。FactoryBean 的销毁由工厂 Bean 自己负责，产品不是独立 Bean，不会被注册成单独的销毁对象。
 
 ## 六、FactoryBean、短路与 BPP 的边界
 
-`AbstractBeanFactory.getObjectForBeanInstance`：若 `name` 以 `&` 开头（`BeanFactoryUtils.isFactoryDereference`），实例是 `NullBean` 直接返回，不是 `FactoryBean` 抛 `BeanIsNotAFactoryException("Bean named 'x' is expected to be of type 'FactoryBean' but was actually of type ...")`，是则返回 FactoryBean 本体并标记 `mbd.isFactoryBean=true`；若名字不带 `&` 且实例不是 FactoryBean，直接返回实例；若是 FactoryBean，先用 `factoryBeanObjectCache` 查缓存（`mbd==null` 时），未命中则 `getObjectFromFactoryBean(factoryBean, beanName, !synthetic)`；`FactoryBeanRegistrySupport.getObjectFromFactoryBean` 对 singleton（`factory.isSingleton() && containsSingleton(beanName)`）在 `singletonLock` 与 `synchronized(factory)` 下双检 `factoryBeanObjectCache`，`doGetObjectFromFactoryBean` 调 `factory.getObject()`（抛 `FactoryBeanNotInitializedException` 等会包 `BeanCreationException`），需要后处理时 `postProcessObjectFromFactoryBean`（AbstractAutowireCapableBeanFactory 覆写为 `applyBeanPostProcessorsAfterInitialization`，所以产品也会被 AOP 代理、被 BPP 包装）；`FactoryBean` 的 `getObjectType`/`isSingleton`/`OBJECT_TYPE_ATTRIBUTE="factoryBeanObjectType"` 用于类型匹配、提前判断是否 singleton 产品，`FactoryBean` 实例本身走正常的 createBean/initializeBean/销毁注册（`invokeDisposableBean` 只针对 FactoryBean 自身，产品由 FactoryBean 负责释放）：
+AbstractBeanFactory.getObjectForBeanInstance 处理 FactoryBean 的本体/产品分流。若调用方名字以 &amp; 开头（BeanFactoryUtils.isFactoryDereference）：实例是 NullBean 直接返回；不是 FactoryBean 就抛 BeanIsNotAFactoryException；是 FactoryBean 则标记 `mbd.isFactoryBean=true` 并返回工厂对象本体。若名字不带 &amp; 且实例不是 FactoryBean，直接返回实例；若是 FactoryBean，先尝试从 factoryBeanObjectCache 取产品，未命中则 getObjectFromFactoryBean(factoryBean, beanName, !synthetic)。后者对 singleton 产品（factory.isSingleton() &amp;&amp; containsSingleton(beanName)）在 singletonLock 并 synchronized(factory) 下双检缓存，调用 factory.getObject()；如果需要后处理，会调用 postProcessObjectFromFactoryBean，AbstractAutowireCapableBeanFactory 默认实现是 applyBeanPostProcessorsAfterInitialization。也就是说 FactoryBean 的产品同样会被 AOP 代理/BPP 包装，但产品不是独立定义、没有自己的销毁注册；FactoryBean 实例本身正常走创建、初始化与销毁注册，产品的生命周期由工厂负责。
 
-```java
-	protected Object getObjectForBeanInstance(
-			Object beanInstance, String name, String beanName, @Nullable RootBeanDefinition mbd) {
+FactoryBean 的典型用法如 MyBatis 的 SqlSessionFactoryBean、MapperFactoryBean：容器创建并初始化工厂对象，getBean("sqlSessionFactory") 拿到的是 getObject() 返回的产品，getBean("&amp;sqlSessionFactory") 拿到工厂本体。FactoryBean 默认 isSingleton() 为 true，产品缓存要避免重复构造；若工厂的 getObject() 里抛 FactoryBeanNotInitializedException，会被包成 BeanCreationException；若 getObjectType() 返回 null，提前类型匹配可能无法完成（除非提供 OBJECT_TYPE_ATTRIBUTE 或泛型信息）；FactoryBean 本身可以是 prototype，此时产品是否缓存取决于 isSingleton() 与缓存条件。需要特别注意的是，@Bean 方法返回一个 FactoryBean 时，按名字取到的是产品，要拿本体必须加 &amp;；而 @Bean 方法返回普通对象时，该对象走正常生命周期，不涉及 &amp;。
 
-		// Don't let calling code try to dereference the factory if the bean isn't a factory.
-		if (BeanFactoryUtils.isFactoryDereference(name)) {
-			if (beanInstance instanceof NullBean) {
-				return beanInstance;
-			}
-			if (!(beanInstance instanceof FactoryBean)) {
-				throw new BeanIsNotAFactoryException(beanName, beanInstance.getClass());
-			}
-			if (mbd != null) {
-				mbd.isFactoryBean = true;
-			}
-			return beanInstance;
-		}
+InstantiationAwareBeanPostProcessor.postProcessBeforeInstantiation 的短路行为是另一处边界。它返回非 null 时，createBean 直接把该对象当作最终 Bean 返回：不会再 createBeanInstance，所以不经过构造器/工厂方法；不会 populateBean，所以不注入属性；不会执行 Aware、afterPropertiesSet、initMethod；不会 registerDisposableBeanIfNecessary，所以也不会进入销毁注册。但 createBean 会对其执行 applyBeanPostProcessorsAfterInitialization（这一点与正常路径先在 initializeBean 里 before、after 都跑不同）；BPP 的 javadoc 也明确说明该单独回调会在短路时执行。这通常用于 AOP 生成代理、Mockito Mock、特殊作用域的替身等“根本不需要真实实例”的场景；代价是短路对象无法依赖 @PostConstruct 或 DisposableBean，资源释放要由短路提供者自己负责。postProcessBeforeInstantiation 抛出异常会被包成 BeanCreationException("BeanPostProcessor before instantiation of bean failed")。
 
-		// Now we have the bean instance, which may be a normal bean or a FactoryBean.
-		// If it's a FactoryBean, we use it to create a bean instance, unless the
-		// caller actually wants a reference to the factory.
-		if (!(beanInstance instanceof FactoryBean<?> factoryBean)) {
-			return beanInstance;
-		}
+BeanPostProcessor 的三个“null/false”语义在排障时最常被混淆，单独列出：
 
-		Object object = null;
-		if (mbd != null) {
-```
+| 回调 | 返回语义 | 结果 |
+|---|---|---|
+| postProcessBeforeInstantiation | 非 null | 短路整个 doCreateBean，只再跑 afterInitialization |
+| postProcessAfterInstantiation | false | 跳过本次 Bean 的全部属性填充 |
+| postProcessProperties | null | 立即结束本次属性填充，后续处理器与 applyPropertyValues 都不执行 |
+| postProcessBeforeInitialization | null | 停止 before 链，返回上一个非 null 结果 |
+| postProcessAfterInitialization | null | 停止 after 链，返回上一个非 null 结果 |
 
-```java
-		else {
-			object = getCachedObjectForFactoryBean(beanName);
-		}
-		if (object == null) {
-			// Return bean instance from factory.
-			// Caches object obtained from FactoryBean if it is a singleton.
-			if (mbd == null && containsBeanDefinition(beanName)) {
-				mbd = getMergedLocalBeanDefinition(beanName);
-			}
-			boolean synthetic = (mbd != null && mbd.isSynthetic());
-			object = getObjectFromFactoryBean(factoryBean, beanName, !synthetic);
-		}
-		return object;
-	}
+下图把“状态推进”与“短路/失败边界”放在一起。左边的状态是单例从创建中到已初始化的流转，右边的决策点是各 BPP 回调的返回值与异常出口，二者共同解释了“为什么一个 Bean 看似被创建了却没有走完整生命周期”。
 
-	/**
-```
+![图 3 · Bean 生命周期状态变迁、短路与销毁边界](02-Bean生命周期-figs/fig3-lifecycle-boundary.png)
 
-```java
-	protected Object getObjectFromFactoryBean(FactoryBean<?> factory, String beanName, boolean shouldPostProcess) {
-		if (factory.isSingleton() && containsSingleton(beanName)) {
-			Boolean lockFlag = isCurrentThreadAllowedToHoldSingletonLock();
-			boolean locked;
-			if (lockFlag == null) {
-				this.singletonLock.lock();
-				locked = true;
-			}
-			else {
-				locked = (lockFlag && this.singletonLock.tryLock());
-			}
-			try {
-				// Defensively synchronize against non-thread-safe FactoryBean.getObject() implementations,
-				// potentially to be called from a background thread while the main thread currently calls
-				// the same getObject() method within the singleton lock.
-				synchronized (factory) {
-					Object object = this.factoryBeanObjectCache.get(beanName);
-					if (object == null) {
-						object = doGetObjectFromFactoryBean(factory, beanName);
-						// Only post-process and store if not put there already during getObject() call above
-						// (for example, because of circular reference processing triggered by custom getBean calls)
-						Object alreadyThere = this.factoryBeanObjectCache.get(beanName);
-						if (alreadyThere != null) {
-							object = alreadyThere;
-						}
-						else {
-							if (shouldPostProcess) {
-								if (locked) {
-									if (isSingletonCurrentlyInCreation(beanName)) {
-										// Temporarily return non-post-processed object, not storing it yet
-										return object;
-									}
-									beforeSingletonCreation(beanName);
-								}
-								try {
-									object = postProcessObjectFromFactoryBean(object, beanName);
-								}
-								catch (Throwable ex) {
-									throw new BeanCreationException(beanName,
-											"Post-processing of FactoryBean's singleton object failed", ex);
-```
-
-`InstantiationAwareBeanPostProcessor.postProcessBeforeInstantiation` 短路后的对象不进入 `doCreateBean`：没有 `createBeanInstance`（因此不经过构造器/工厂方法）、没有 `populateBean`（不注入属性）、没有 Aware/afterPropertiesSet/initMethod，也没有 `registerDisposableBeanIfNecessary`（不会进入销毁注册）；但 `createBean` 仍会对其调用 `applyBeanPostProcessorsAfterInitialization`（与 `postProcessBeforeInitialization` 只在 `initializeBean` 中不同），且 `BeanPostProcessor` javadoc 明确说明该回调在短路触发后也会执行。另一个常见误解是 `BeanPostProcessor` 只在 context 中按 `@Order` 排序：按 Spring 6.2 `BeanPostProcessor` javadoc，ApplicationContext 自动检测的 BPP 按 `PriorityOrdered`/`Ordered` 排序，而**程序化 `beanFactory.addBeanPostProcessor` 注册的按注册顺序应用，忽略 `PriorityOrdered`/`Ordered`，`@Order` 注解对 BPP 不生效**（用 `PriorityOrdered`/`Ordered` 接口而非 `@Order`）；BPP 的 `postProcessBeforeInitialization`/`afterInitialization` 返回 null 会终止对应链，`postProcessProperties` 返回 null 会跳过属性应用，`postProcessAfterInstantiation` 返回 false 会跳过填充——这些都是“后处理器像开关一样控制生命周期”的关键；异常从 BPP 抛出会包 `BeanCreationException` 并沿 `doCreateBean` 传播，`postProcessBeforeInstantiation` 的异常包 `BeanCreationException("BeanPostProcessor before instantiation of bean failed")`。
-
-FactoryBean 的典型用法（MyBatis `SqlSessionFactoryBean`、`MapperFactoryBean` 与此同构）：`FactoryBean` 是一个由容器创建、初始化的 bean（本身可注入属性、走 BPP、在关闭时被销毁），但调用方 `getBean("sqlSessionFactory")` 拿到的通常是 `getObject()` 返回的产品；若产品是 singleton（`isSingleton()` 默认 true），`FactoryBeanRegistrySupport` 会把 `getObject()` 结果缓存在 `factoryBeanObjectCache`，后续不重复调用 `getObject()`；`getBean("&sqlSessionFactory")` 拿 FactoryBean 本体用于特殊访问/清理；产品也会经过 `postProcessObjectFromFactoryBean`，而 AbstractAutowireCapableBeanFactory 默认实现是 `applyBeanPostProcessorsAfterInitialization`，所以产品同样可以被 AOP 代理（`@Bean` 返回 FactoryBean 时尤其要注意代理层级）；如果 FactoryBean 的 `getObject()` 返回 null，容器用 `NullBean` 表示还是直接 null？`getObject` 返回值会原样交给调用者/缓存，`NullBean` 主要用于 supplier 返回 null 的 bean 实例占位，不等同于 FactoryBean 产品语义；排查“注入 FactoryBean 却拿到产品/或需要 FactoryBean 本体”时先检查 bean 名是否以 `&` 开头。
+异常与回滚还有几条边界。doCreateBean 中 populateBean/initializeBean 抛出的异常最终都会变成 BeanCreationException，getSingleton(beanName, ObjectFactory) 的 lambda 捕获 BeansException 后 destroySingleton 清掉半成品；但如果是 Error 或其他非 BeansException，不会进入这个 catch（虽然 doCreateBean 会包装，但 lambda 的 catch 只覆盖 BeansException）。原型创建失败不会进入销毁注册，因为没有注册过；但原型提前暴露的 prototypesCurrentlyInCreation 会在 afterPrototypeCreation 中清理。@Bean 方法的工厂方法失败会由 ConstructorResolver 包成 BeanCreationException("Factory method '...' threw exception")；配置类增强失败是 BeanDefinitionStoreException（在 SP1 阶段）；@PostConstruct 失败则包在 initializeBean 的 BeanCreationException 里。定位时先看异常的最内层 cause，再看 beanName 指向的是目标 Bean 还是工厂 Bean。
 
 ## 七、默认值、排障与面试速答
 
 ### 7.1 默认值速查
 
-- **@Bean/定义默认**：`@Bean(initMethod="")`、`@Bean(destroyMethod=AbstractBeanDefinition.INFER_METHOD)`（`"(inferred)"`）、`autowireCandidate=true`、`defaultCandidate=true`、`bootstrap=Bean.Bootstrap.DEFAULT`（BACKGROUND 才 `backgroundInit=true`）；`AbstractBeanDefinition` 默认 `enforceInitMethod=true`/`enforceDestroyMethod=true`、`nonPublicAccessAllowed=true`、`lenientConstructorResolution=true`、`synthetic=false`；`initMethodNames/destroyMethodNames` 默认 null（6.2 数组化）；`INFER_METHOD="(inferred)"` 也用于 XML `<bean destroy-method="(inferred)">` 与 `<beans default-destroy-method>`。
-- **入口/缓存**：`doGetBean`：`transformedBeanName`（去 `&`、解别名）→`getSingleton(beanName)` 命中且 args==null 返回→prototype 重入检查→parent 委托→`markBeanAsCreated`→`getMergedLocalBeanDefinition`→`dependsOn`（循环检测 + registerDependentBean）→singleton `getSingleton(beanName,ObjectFactory)`/prototype before/afterPrototypeCreation/自定义 scope `scope.get`；`DefaultSingletonBeanRegistry`：`singletonObjects`/`singletonFactories`/`earlySingletonObjects`/`registeredSingletons`/`singletonsCurrentlyInCreation`/`inCreationCheckExclusions`/`disposableBeans` LinkedHashMap/`dependentBeanMap`/`containedBeanMap`；`getSingleton(beanName,ObjectFactory)` 在 `singletonLock` 下双检、`beforeSingletonCreation`/`afterSingletonCreation`、factory.getObject、`addSingleton`，异常 `destroySingleton`；6.2 `singletonLock` 支持 tryLock/lenient creation（主线程创建时避免无谓阻塞，SP4 展开）；`destroySingletons` 逆序遍历 disposableBeans，`singletonsCurrentlyInDestruction=true`、清依赖表与缓存。
-- **createBean/doCreateBean**：`createBean`：`resolveBeanClass`→若 `resolvedClass != null && !mbd.hasBeanClass()` 克隆 `RootBeanDefinition` 设 Class + `prepareMethodOverrides`→`resolveBeforeInstantiation`（`postProcessBeforeInstantiation` 返回非 null → `applyBeanPostProcessorsAfterInitialization` 后返回，异常包 `BeanCreationException("BeanPostProcessor before instantiation of bean failed")`）→`doCreateBean`；`doCreateBean`：`createBeanInstance`→`applyMergedBeanDefinitionPostProcessors`（每个 `MergedBeanDefinitionPostProcessor.postProcessMergedBeanDefinition`，`mbd.postProcessed` 标记）→earlySingletonExposure（`mbd.isSingleton() && allowCircularReferences && isSingletonCurrentlyInCreation(beanName)` → `addSingletonFactory(beanName, () -> getEarlyBeanReference(beanName,mbd,bean))`）→`populateBean`→`initializeBean`→early reference 比对（`exposedObject==bean` 用 earlyReference；否则若 `!allowRawInjectionDespiteWrapping && hasDependentBean` 且有实际 dependent bean → `BeanCurrentlyInCreationException`）→`registerDisposableBeanIfNecessary`。
-- **实例化**：`createBeanInstance`：supplier（args==null 且 instanceSupplier 非空→`obtainFromSupplier`，null→NullBean）→factoryMethod（`mbd.getFactoryMethodName()!=null`→`instantiateUsingFactoryMethod`）→缓存 `resolvedConstructorOrFactoryMethod`/`constructorArgumentsResolved`→`determineConstructorsFromBeanPostProcessors` + autowire 条件（ctors 非空/autowireMode CONSTRUCTOR/constructorArgumentValues/args 非空）→`preferredConstructors`→`instantiateBean`；`instantiateBean`=`getInstantiationStrategy().instantiate(mbd,beanName,this)`+`BeanWrapperImpl`+`initBeanWrapper`；默认策略 `CglibSubclassingInstantiationStrategy`（普通 bean 走 `SimpleInstantiationStrategy` 反射构造器，method lookup/replace 需要时 CGLIB 子类）；`BeanClass` 非 public 且 `!nonPublicAccessAllowed` 抛 `BeanCreationException`；`abstract` 定义在 `checkMergedBeanDefinition` 抛 `BeanIsAbstractException`；record 需参数化构造器/supplier/工厂方法。
-- **populateBean**：null/record 检查；`postProcessAfterInstantiation`（非 synthetic 且存在 IABPP）返回 false 立即 return；BY_NAME/BY_TYPE autowire；`postProcessProperties` 返回 null 立即 return；`dependencyCheck`；`applyPropertyValues`（BeanDefinitionValueResolver 解析 ref/inner bean/SpEL/转换）；`@Autowired`/`@Value`/`@Resource` 在 `postProcessProperties` 注入（SP3）；构造器注入在 createBeanInstance 的 autowireConstructor（SP3）；`BeanDefinitionValueResolver` 处理 `RuntimeBeanReference`/`InnerBeanDefinition`/`ManagedList/Map/Set`/`ManagedArray`。
-- **initializeBean**：`invokeAwareMethods`（仅 BeanNameAware/BeanClassLoaderAware/BeanFactoryAware）→`applyBeanPostProcessorsBeforeInitialization`（非 synthetic；BPP 序号顺序；返回 null 停止并保留上一个结果；@PostConstruct 在此）→`invokeInitMethods`（InitializingBean.afterPropertiesSet（外部管理声明则跳过）→`initMethodNames` 逐个（跳过空、与 afterPropertiesSet 同名、externallyManaged）→`invokeCustomInitMethod` 找不到时 enforce=true 抛 `BeanDefinitionValidationException("Could not find an init method named '...'...")`，false 忽略；`InvocationTargetException` 解包）→`applyBeanPostProcessorsAfterInitialization`（AOP 代理等，返回 null 停止保留上一个）；`mbd.isSynthetic()` 跳过 before/after；`BeanPostProcessor` 默认方法返回 bean；`InstantiationAwareBeanPostProcessor` 的 3 个方法；`SmartInstantiationAwareBeanPostProcessor` 的 determineCandidateConstructors/getEarlyBeanReference/predictBeanType；`MergedBeanDefinitionPostProcessor`；`DestructionAwareBeanPostProcessor`。
-- **销毁**：`registerDisposableBeanIfNecessary` only `!prototype && requiresDestruction`；`requiresDestruction`=非 NullBean 且（DisposableBean 或 inferDestroyMethodsIfNecessary 非 null 或 有适用 DestructionAwareBPP）；singleton→`registerDisposableBean(beanName, DisposableBeanAdapter)`；custom scope→`scope.registerDestructionCallback`；prototype 不注册；`DisposableBeanAdapter` 构造：`invokeDisposableBean = bean instanceof DisposableBean && !hasAnyExternallyManagedDestroyMethod("destroy")`；`inferDestroyMethodsIfNecessary`：`destroyMethodNames.length>1` 直接返回数组；`destroyMethodName=mbd.getDestroyMethodName()`，若为 INFER 或（null 且 AutoCloseable/ExecutorService）且未实现 DisposableBean：ExecutorService 优先 `shutdown`（若 close 不是 ExecutorService 默认实现则 `close`），AutoCloseable→`close`，否则 `close` 再 `shutdown`，缓存 `resolvedDestroyMethodName`（空串=无）；显式 `destroyMethod=""` 关闭推断；`destroy()` 顺序：DestructionAwareBPP.postProcessBeforeDestruction（@PreDestroy，异常向上）→DisposableBean.destroy（异常 warn）→AutoCloseable.close（异常 warn）或 destroyMethods（每方法可无参或单 boolean=true；返回 Future→get 等待；返回 reactive→若 classpath 有 reactive-streams 则 ReactiveDestroyMethodHandler.await；异常 warn 继续）；`destroyMethod` 方法查找类→接口，`enforceDestroyMethod=true` 找不到抛 `BeanDefinitionValidationException("Could not find a destroy method named '...' on bean with name '...'")`，参数多于 1 或单参非 boolean 也抛错；`destroySingletons` 逆序；`destroyBean` 手动销毁 prototype/外部 bean。
-- **FactoryBean**：`getObjectForBeanInstance`：`&` 开头且非 FactoryBean→`BeanIsNotAFactoryException`；`&` 且 FactoryBean→返回 FactoryBean 本体；不带 `&` 且非 FactoryBean→本体；否则 `getObjectFromFactoryBean(factoryBean,beanName,!synthetic)`；`FactoryBeanRegistrySupport`：singleton+containsSingleton → singletonLock 且 synchronized(factory) 双检 `factoryBeanObjectCache`，`doGetObjectFromFactoryBean`→`factory.getObject()`，`shouldPostProcess` 时 `postProcessObjectFromFactoryBean`（AbstractAutowireCapableBeanFactory 实现为 `applyBeanPostProcessorsAfterInitialization`，产品也被 AOP/BPP 包装），缓存产品；`&` 绕过产品后处理；`FactoryBean` 实例本身正常走创建/初始化/销毁注册；`FactoryBean` 默认 `isSingleton()=true`；`FactoryBeanNotInitializedException` 等包 `BeanCreationException`。
-- **顺序总表**：`postProcessBeforeInstantiation`（IABPP，可短路）→`createBeanInstance`（supplier/factory method/autowireConstructor/instantiateBean）→`MergedBeanDefinitionPostProcessor.postProcessMergedBeanDefinition`→earlySingletonExposure/addSingletonFactory（条件）→`populateBean`（postProcessAfterInstantiation→autowireByName/Type→postProcessProperties→applyPropertyValues）→`invokeAwareMethods`（BeanName/BeanClassLoader/BeanFactory Aware）→`postProcessBeforeInitialization`（含 ApplicationContextAwareProcessor、@PostConstruct）→`InitializingBean.afterPropertiesSet`→自定义 `initMethodNames`→`postProcessAfterInitialization`（AOP 代理）→early reference 比对→`registerDisposableBeanIfNecessary`→（关闭/失败时）`destroySingletons` 逆序→DestructionAwareBPP（@PreDestroy）→DisposableBean.destroy→AutoCloseable/custom destroy。
+- **@Bean/定义默认**：@Bean(initMethod="") 默认不设 init 方法，@Bean(destroyMethod=AbstractBeanDefinition.INFER_METHOD)（字符串 "(inferred)"），autowireCandidate=true、defaultCandidate=true、bootstrap=Bean.Bootstrap.DEFAULT（只有 BACKGROUND 才 backgroundInit=true）；AbstractBeanDefinition 默认 enforceInitMethod=true、enforceDestroyMethod=true、nonPublicAccessAllowed=true、lenientConstructorResolution=true、synthetic=false；initMethodNames/destroyMethodNames 默认 null（6.2 数组化，但 getInitMethodName() 仍保留取首个的兼容语义）；INFER_METHOD 也用于 XML &lt;beans default-destroy-method&gt;。
+- **入口/缓存**：doGetBean：transformedBeanName（去 &amp;、解别名）→getSingleton(beanName) 命中且 args==null 返回→原型重入检查→parent 委托→markBeanAsCreated→getMergedLocalBeanDefinition→dependsOn（循环检测 + registerDependentBean）→singleton getSingleton(beanName,ObjectFactory)/prototype before/after/自定义 scope scope.get；DefaultSingletonBeanRegistry：singletonObjects、singletonFactories、earlySingletonObjects、registeredSingletons、singletonsCurrentlyInCreation、inCreationCheckExclusions、disposableBeans（LinkedHashMap）、dependentBeanMap、containedBeanMap；getSingleton(beanName,ObjectFactory) 在 singletonLock 下双检，创建前后 before/afterSingletonCreation，工厂失败则清理半成品；destroySingletons 先置销毁标志，倒序遍历 disposableBeans，清依赖表与缓存。6.2 的 singletonLock 有更细的线程归属/lenient creation 逻辑（SP4 展开）。
+- **createBean/doCreateBean**：createBean：resolveBeanClass→若 resolvedClass != null &amp;&amp; !mbd.hasBeanClass() 克隆 RootBeanDefinition 设 Class + prepareMethodOverrides→resolveBeforeInstantiation（postProcessBeforeInstantiation 非 null 则只 applyBeanPostProcessorsAfterInitialization 后返回，异常包 BeanCreationException("BeanPostProcessor before instantiation of bean failed")）→doCreateBean；doCreateBean：createBeanInstance→applyMergedBeanDefinitionPostProcessors（看 mbd.postProcessed，加锁）→earlySingletonExposure = mbd.isSingleton() &amp;&amp; allowCircularReferences &amp;&amp; isSingletonCurrentlyInCreation(beanName)→populateBean→initializeBean→early reference 核对→registerDisposableBeanIfNecessary。
+- **实例化**：createBeanInstance：supplier（args==null 且非空）→factoryMethod（instantiateUsingFactoryMethod）→缓存的 resolvedConstructorOrFactoryMethod/constructorArgumentsResolved→determineConstructorsFromBeanPostProcessors 且（候选非空/autowireMode CONSTRUCTOR/constructorArgumentValues/args）→autowireConstructor；preferredConstructors 也走 autowire；否则 instantiateBean（InstantiationStrategy.instantiate + BeanWrapperImpl + initBeanWrapper）。默认 CglibSubclassingInstantiationStrategy，普通 Bean 反射构造器，lookup-method/replace-method 才 CGLIB 子类；public 限制由 nonPublicAccessAllowed 控制；abstract 定义在 checkMergedBeanDefinition 抛 BeanIsAbstractException；record 需参数化构造器/supplier/工厂方法。
+- **populateBean**：null/record 保护；postProcessAfterInstantiation（非 synthetic 且存在 IABPP）false 立即 return；AUTOWIRE_BY_NAME/BY_TYPE 补属性；postProcessProperties 返回 null 立即 return；dependencyCheck；applyPropertyValues（BeanDefinitionValueResolver 解析 ref/inner bean/SpEL/类型转换）；@Autowired/@Value/@Resource 在 postProcessProperties 注入（SP3），构造器注入在实例化阶段（SP3）。
+- **initializeBean**：invokeAwareMethods（BeanNameAware/BeanClassLoaderAware/BeanFactoryAware）→applyBeanPostProcessorsBeforeInitialization（非 synthetic，返回 null 停止并保留上一个；@PostConstruct 在此）→invokeInitMethods（afterPropertiesSet 若未外部管理→initMethodNames 逐个，跳过空/同 afterPropertiesSet/外部管理；找不到且 enforce=true 抛 Could not find an init method named...；InvocationTargetException 解包）→applyBeanPostProcessorsAfterInitialization（AOP 等，返回 null 停止）；mbd.isSynthetic() 跳过 before/after；nonPublicAccessAllowed 默认允许非 public。
+- **销毁**：只有在 !prototype &amp;&amp; requiresDestruction 时注册；requiresDestruction = Bean 非 NullBean 且（DisposableBean 或 inferDestroyMethodsIfNecessary 非 null 或有适用的 DestructionAware BPP）；singleton→registerDisposableBean(DisposableBeanAdapter)，自定义 scope→scope.registerDestructionCallback，prototype 不注册。DisposableBeanAdapter：invokeDisposableBean = bean instanceof DisposableBean &amp;&amp; !hasAnyExternallyManagedDestroyMethod("destroy")；销毁顺序 DestructionAwareBPP（@PreDestroy，异常向上）→DisposableBean.destroy（异常 warn）→AutoCloseable.close 或 destroyMethods（每方法无参或单 boolean=true；返回 Future 会 get；reactive 有 reactive-streams 时 await；异常 warn 继续）；销毁方法找不到且 enforce=true 抛 Could not find a destroy method named ...，参数多于 1 或单参非 boolean 也抛 BeanDefinitionValidationException。
+- **推断**：@Bean 默认 destroyMethod="(inferred)"；DisposableBean 跳过推断；ExecutorService→shutdown（若 close() 不是 ExecutorService 自带默认实现则用 close），AutoCloseable→close，否则 public close 再 public shutdown，都没有则空；destroyMethod="" 禁用推断。
+- **FactoryBean**：getObjectForBeanInstance 处理 &amp;（非 FactoryBean 抛 BeanIsNotAFactoryException）、非 FactoryBean 直接返回、FactoryBean 取产品（singleton 产品在锁下双检 factoryBeanObjectCache，getObject() 后 postProcessObjectFromFactoryBean，默认 applyBeanPostProcessorsAfterInitialization）；FactoryBean 本身正常走创建、初始化、销毁注册；产品不是独立定义；FactoryBean 默认 isSingleton()=true。
+- **顺序总表**：postProcessBeforeInstantiation（可短路）→createBeanInstance→MergedBeanDefinitionPostProcessor→earlySingletonExposure（条件）→populateBean（afterInstantiation→autowire→properties→apply）→initializeBean（Aware→before→afterPropertiesSet→initMethod→after）→early reference 核对→registerDisposableBeanIfNecessary→销毁时倒序 destroySingletons→DestructionAwareBPP→DisposableBean→AutoCloseable/自定义。
 
 ### 7.2 排障清单
 
-- **BeanCreationException 定位**：先看 `beanName`/`resourceDescription` 与 cause 链（`getMostSpecificCause`）；构造器/工厂方法失败→`BeanInstantiationException`/`ConstructorResolver` 参数解析；`UnsatisfiedDependencyException` 来自 `populateBean` 的 autowireByType 或 `@Autowired` postProcessProperties（SP3）；`BeanCurrentlyInCreationException` 可能是 prototype 重入/循环依赖，或 AOP 包装后仍有早期 raw 注入（dependent bean 列表在异常里，SP4）；`BeanDefinitionStoreException("Invalid destruction signature")` 来自销毁方法校验；`BeanDefinitionValidationException("Could not find an init method named ...")` 是 init 方法拼写错误且 enforce=true（`@Bean(initMethod=...)` 或 XML init-method）；`Could not find a destroy method named ...` 同理；`Cannot apply property values to null instance` 是 supplier 返回 null/NullBean 但有 propertyValues；`Cannot apply property values to a record` 是 record 配了 property 注入（record 只有构造器注入）；`BeanIsNotAFactoryException` 是对非 FactoryBean 用 `&`。
-- **初始化方法不执行/顺序不对/初始化方法跑两次**：确认 `@PostConstruct` 依赖 `CommonAnnotationBeanPostProcessor` 注册（AnnotationConfigUtils 在 Jakarta/JSR-250 存在时自动注册；`Spring 6` 用 `jakarta.annotation.PostConstruct`，`javax.annotation.PostConstruct` 不生效）；`InitializingBean.afterPropertiesSet` 需要实现接口，且 if `hasAnyExternallyManagedInitMethod("afterPropertiesSet")` 会跳过（@PostConstruct/外部管理登记导致）；`@Bean(initMethod="...")` 不适用于 static 工厂方法返回对象的非 public 方法 unless `nonPublicAccessAllowed=true`（默认 true）但方法必须是 no-arg；`initMethodNames` 是 6.2 数组，`@Bean` 只设单个 initMethod；自定义 `BeanPostProcessor` 在 before 阶段返回 null 会提前结束链导致 @PostConstruct/ApplicationContextAwareProcessor 之后的后处理器不执行（注意 BPP 顺序）；`ApplicationContextAware` 等回调由 `ApplicationContextAwareProcessor`（BPP before）处理，不在 `invokeAwareMethods`；`@PostConstruct` 早于 `afterPropertiesSet` 和 initMethod；`BeanPostProcessor` 自己不要依赖被它后处理的 bean 来避免过早初始化（BPP 在 refresh 的 registerBeanPostProcessors 阶段被实例化，早于普通业务 bean）。
-- **销毁方法不执行/被调用两次/吞异常**：prototype 不自动销毁（只在 singleton/custom scope 注册，custom scope 依赖 `registerDestructionCallback` 实现）；`@Bean` 默认 `destroyMethod="(inferred)"`，bean 实现 `DisposableBean` 会跳过推断；`destroyMethod=""` 禁用推断；无 `DisposableBean`/无 close/shutdown/无显式 destroyMethod → 不注册（requiresDestruction=false）；推断只找 public 无参 `close` 再 `shutdown`（对 `ExecutorService` 优先 shutdown，6.2 避开 JDK19 AutoCloseable.close 默认等一天）；`@PreDestroy` 也需要 Jakarta 注解+CommonAnnotationBeanPostProcessor（非 `javax`）；销毁方法如果是 `private` 或静态/有参（非 boolean）可能找不到/报错（`Could not find...` 或参数校验）；`DisposableBean.destroy` 与显式 `destroyMethod="destroy"` 只调用一次（Adapter 构造检测 `invokeDisposableBean && "destroy".equals(names[0])`；`hasAnyExternallyManagedDestroyMethod` 也会阻止）；销毁异常默认只 warn 不抛出（别期待 context.close 抛业务异常，除非 DestructionAwareBeanPostProcessor.postProcessBeforeDestruction 异常）；销毁顺序按 `disposableBeans` 逆序注册（依赖方先销毁），`destroySingletons` 中 `destruction` 失败仍继续；JVM shutdown hook 不自动触发 Spring context.close（需要 `context.registerShutdownHook()` 或 Boot 注册）。
-- **FactoryBean 产品与本体混淆**：`getBean("x")` 返回产品（FactoryBean 默认 singleton 时缓存），`getBean("&x")` 返回 FactoryBean 本体；非 FactoryBean 用 `&` 抛 `BeanIsNotAFactoryException`；`FactoryBean.isSingleton()` 默认 true；产品也会被 `postProcessAfterInitialization` 后处理（AOP 代理），但产品不是独立 bean definition、不单独注册销毁（FactoryBean 自己负责产品资源释放）；`FactoryBean.getObject()` 抛 `FactoryBeanNotInitializedException`（如尚未注入属性）会被包 `BeanCreationException`；`factoryBeanObjectCache` 在 `mbd.isSynthetic()` 时不后处理产品；自定义 `FactoryBean` 的 `getObjectType()` 返回 null 会导致提前类型匹配无法判断（除非 `OBJECT_TYPE_ATTRIBUTE` 或泛型）；`&` 与 `FactoryBean` 本体销毁由容器管理，但产品若被 AOP 代理包装，销毁仍回调 FactoryBean 自身而不是产品代理；`getBeanNamesForType` 可能实例化 FactoryBean 以确定类型（`allowEagerInit`）。
-- **BPP 顺序/短路/循环**：BPP 在 `registerBeanPostProcessors` 阶段实例化（SP1），普通 BPP 应避免依赖业务 bean；`PriorityOrdered`/`Ordered` 只对 ApplicationContext 自动检测的 BPP 生效；程序化 `beanFactory.addBeanPostProcessor` 按注册顺序、忽略排序接口；`@Order` 对 BPP 不生效（javadoc）；`postProcessBeforeInitialization`/`AfterInitialization` 返回 null 终止链并返回上一个非 null 对象（不是 null）；`postProcessAfterInstantiation` 返回 false 跳过 populate（和后续 IABPP）；`postProcessProperties` 返回 null 跳过 applyPropertyValues；`postProcessBeforeInstantiation` 非 null 短路（不注册销毁/不走 Aware/init）；BPP 抛出异常会包 BeanCreationException；`MergedBeanDefinitionPostProcessor` 在实例化后、populate 前执行；`DestructionAwareBeanPostProcessor` 可让本来无 destroy 的 bean 也注册销毁适配器（`requiresDestruction` 的第二个条件）。
-- **`@Bean` 方法/配置类与生命周期**：`@Bean` 方法通过 `factoryMethodName` 走 `instantiateUsingFactoryMethod`，实例方法要求配置类 bean 已存在（`factoryBeanName`；full 配置类经 `ConfigurationClassBeanPostProcessor`/CGLIB `BeanMethodInterceptor` 拦截方法互调）；`@Bean` 方法抛异常包 `BeanCreationException("Factory method '...' threw exception")`（`ConstructorResolver`）；static `@Bean` 也用 factory method；`@Bean(initMethod=..., destroyMethod=...)` 属性被 `ConfigurationClassBeanDefinitionReader` 写入 `BeanDefinition`；默认 `destroyMethod=(inferred)`；`bootstrap=BACKGROUND`（6.2）会在 `preInstantiateSingletons` 用 bootstrap executor 异步实例化，普通测试里如果未配置 bootstrap executor 回退主线程（SP1）；`@Bean` 返回 `null` → `NullBean`/`NullBean` 注入行为（`getBean` 返回 null? Spring 内部 NullBean 可避免 NoSuchBean）；`@Configuration` full 配置类增强失败提示 `proxyBeanMethods=false`；类无默认构造时需 `@Autowired` 构造器/工厂方法（SP3/SP1）。
-- **6.2 变化/与 5.x 差异**：`initMethodNames`/`destroyMethodNames` 数组（不再是单 String 字段的接口语义，但 `BeanDefinition.getInitMethodName()` 仍保留取首个）；`DisposableBeanAdapter` 支持 `Future` 返回等待、reactive-streams `ReactiveDestroyMethodHandler.await`；`@Bean` 新增 `bootstrap`（BACKGROUND 异步，默认 DEFAULT）、`autowireCandidate`/`defaultCandidate` 默认 true；`AbstractBeanDefinition` 有 `backgroundInit`、`defaultCandidate`、`fallback`、`instanceSupplier`、`nonPublicAccessAllowed`、`lenientConstructorResolution`；`DefaultListableBeanFactory.preInstantiateSingletons` 的 `backgroundInit` 路径；`singletonLock` 有 lenient creation/线程归属处理（避免创建期无谓阻塞）；`@PostConstruct` 只支持 `jakarta.annotation.PostConstruct`（Spring 6 迁移 Jakarta，`javax` 不生效）；`FactoryBean` 对象类型属性 `factoryBeanObjectType`；别用 Spring 5 的 `javax`/XML 行为假设 6.2。
+- **BeanCreationException 定位**：先看 beanName、resourceDescription 与 cause 链；构造器/工厂方法失败是 BeanInstantiationException 或 ConstructorResolver 参数解析；UnsatisfiedDependencyException 来自 populateBean 的 autowire 或 @Autowired（SP3）；BeanCurrentlyInCreationException 可能是 prototype 重入、循环依赖、或 AOP 包装后仍有早期 raw 注入（SP4）；BeanDefinitionStoreException("Invalid destruction signature") 是销毁方法校验；Could not find an init/destroy method named ... 是方法名拼错或 enforce=true；Cannot apply property values to null instance/record 是 NullBean 配属性或 record 配 setter；BeanIsNotAFactoryException 是对非 FactoryBean 使用 &amp;。
+- **初始化不执行/顺序不对/执行两次**：@PostConstruct 需要 CommonAnnotationBeanPostProcessor，Spring 6 用 jakarta.annotation，javax 注解不生效；InitializingBean.afterPropertiesSet 若被声明为外部管理（如同名 @PostConstruct/配置）会被跳过；@Bean(initMethod) 与 XML init-method 只认无参方法，找不到时 enforceInitMethod=true 会报错；@PostConstruct 早于 afterPropertiesSet 与自定义 init；ApplicationContextAware 等不在 invokeAwareMethods，而在 ApplicationContextAwareProcessor 的 before 阶段；若自定义 BPP 在 before 里返回 null，会提前终止链导致后续初始化不执行；BPP 自身在 refresh 的 registerBeanPostProcessors 阶段实例化，所以不要在 BPP 里依赖普通业务 Bean。
+- **销毁不执行/执行两次/异常吞掉**：prototype 不自动销毁；@Bean 默认推断 destroy，但实现 DisposableBean 时跳过推断；destroyMethod="" 才禁用；推断只找 public 无参 close/shutdown；@PreDestroy 也需要 Jakarta 注解与 CommonAnnotationBeanPostProcessor；DisposableBean.destroy 与显式 destroyMethod="destroy" 不会重复执行；销毁异常默认只 warn；@PreDestroy 的 DestructionAware BPP 异常会向上；销毁顺序由 disposableBeans 逆序与 dependentBeanMap 决定；JVM 退出不会自动 close（需要 shutdown hook）。
+- **FactoryBean 混淆**：getBean("x") 取产品，getBean("&amp;x") 取本体；非 FactoryBean 用 &amp; 抛 BeanIsNotAFactoryException；产品缓存由 FactoryBean.isSingleton() 与容器单例状态决定；产品也会被 afterInitialization 后处理（AOP 代理）；产品不单独注册销毁，由 FactoryBean 负责释放；getObjectType() 返回 null 会影响类型匹配；getBeanNamesForType 可能实例化 FactoryBean 以确定类型（allowEagerInit）。
+- **BPP 顺序/短路/循环**：自动检测的 BPP 按 PriorityOrdered/Ordered 排序；程序化 addBeanPostProcessor 按注册顺序且忽略排序；@Order 不作用于 BPP；before/after 返回 null 终止当前链并返回上一个结果；postProcessAfterInstantiation=false 跳过属性；postProcessProperties=null 跳过属性应用；postProcessBeforeInstantiation 非 null 短路且不注册销毁；MergedBeanDefinitionPostProcessor 在实例化后、属性填充前；DestructionAwareBeanPostProcessor 会让没有销毁方法的 Bean 也注册销毁适配器。
+- **@Bean/配置类与生命周期**：@Bean 方法经 factoryMethodName 走 instantiateUsingFactoryMethod；实例方法需配置类 Bean（full 由 ConfigurationClassEnhancer 增强，lite 普通调用），static 方法不需要；@Bean 方法抛异常包 BeanCreationException("Factory method '...' threw exception")；@Bean(initMethod/destroyMethod) 在 ConfigurationClassBeanDefinitionReader 写入定义；bootstrap=BACKGROUND 在 preInstantiateSingletons 可异步实例化；@Bean 返回 null 的情况要关注 NullBean 与注入语义；@Configuration 增强失败提示 proxyBeanMethods=false。
+- **6.2 变化**：initMethodNames/destroyMethodNames 数组化（接口仍保留单值读取兼容）；DisposableBeanAdapter 支持 Future/reactive 销毁等待；@Bean 新增 bootstrap、autowireCandidate、defaultCandidate；AbstractBeanDefinition 新增 backgroundInit、defaultCandidate、fallback、instanceSupplier；singletonLock 引入更细的创建线程/lenient creation 处理（SP4）；启动指标用 StartupStep；@PostConstruct 只识别 Jakarta 注解；FactoryBean 产品类型属性 factoryBeanObjectType；别用 Spring 5 的 javax 或 XML 行为做假设。
 
 ### 7.3 面试速答
 
 | 问题 | 答案要点 |
 |---|---|
-| Bean 的完整生命周期顺序？ | `doGetBean`（缓存/合并定义/scope/依赖）→`createBean`（resolveBeanClass、`postProcessBeforeInstantiation` 可短路）→`doCreateBean`：`createBeanInstance`（supplier/工厂方法/autowireConstructor/instantiateBean）→`MergedBeanDefinitionPostProcessor`→earlySingletonExposure（条件）→`populateBean`（`postProcessAfterInstantiation`→autowire→`postProcessProperties`→`applyPropertyValues`）→`initializeBean`（Aware→BPP before（@PostConstruct）→afterPropertiesSet→initMethod→BPP after（AOP））→early ref 检查→`registerDisposableBeanIfNecessary`；销毁：DestructionAwareBPP（@PreDestroy）→DisposableBean.destroy→AutoCloseable/自定义 destroy；prototype 不自动销毁。 |
-| 实例化有哪几种方式？ | supplier（`instanceSupplier`，args==null）→`instantiateUsingFactoryMethod`（`@Bean`/XML factory-method，静态/实例）→缓存的 `resolvedConstructorOrFactoryMethod`→`determineConstructorsFromBeanPostProcessors`（`@Autowired` 构造器候选）+autowireConstructor（候选/autowireMode=CONSTRUCTOR/constructorArgumentValues/args/preferredConstructors）→`instantiateBean`（`getInstantiationStrategy().instantiate` + BeanWrapper）；CGLIB 子类策略用于 lookup/replace method；构造器缓存锁 `constructorArgumentLock`；`BeanClass` 非 public 需 `nonPublicAccessAllowed`；`abstract` 定义抛 `BeanIsAbstractException`。 |
-| populateBean 做了什么/三种注入区别？ | 非 synthetic 的 `InstantiationAwareBeanPostProcessor.postProcessAfterInstantiation`（false 跳过）；XML autowire byName/byType（autowireByName/ByType，登记 dependent）；`postProcessProperties`（@Autowired/@Value 由 AutowiredAnnotationBeanPostProcessor、@Resource 由 CommonAnnotationBeanPostProcessor，返回 null 跳过）；dependencyCheck；`applyPropertyValues`（BeanDefinitionValueResolver 解析 ref/inner bean/转换后 BeanWrapper 写入）；构造器注入在实例化阶段，@Autowired 字段/方法注入在 populate 的 postProcessProperties，XML property 在 applyPropertyValues。 |
-| initializeBean 的 Aware/BPP/init 顺序？ | `invokeAwareMethods` 只处理 BeanNameAware/BeanClassLoaderAware/BeanFactoryAware；其他 Aware 由 ApplicationContextAwareProcessor（BPP before）等处理；`applyBeanPostProcessorsBeforeInitialization`（遍历 BPP，返回 null 停止并保留前一个结果；@PostConstruct 在此）；`invokeInitMethods`：InitializingBean.afterPropertiesSet（externallyManaged 跳过）→initMethodNames（跳过空/重复/externallyManaged，找不到且 enforce=true 抛 `Could not find an init method...`，InvocationTargetException 解包）→`applyBeanPostProcessorsAfterInitialization`（AOP 自动代理在此，返回 null 停止）；synthetic 跳过 BPP；`BeanPostProcessor`/`InstantiationAwareBeanPostProcessor`/`SmartInstantiationAwareBeanPostProcessor`/`MergedBeanDefinitionPostProcessor`/`DestructionAwareBeanPostProcessor` 分工；程序化 BPP 按注册顺序，@Order 对 BPP 不生效。 |
-| 销毁如何做/推断规则/顺序/异常？ | `registerDisposableBeanIfNecessary` 仅 !prototype && requiresDestruction（DisposableBean/推断 destroy/DestructionAwareBPP）；singleton→`registerDisposableBean(new DisposableBeanAdapter)`；自定义 scope→`scope.registerDestructionCallback`；prototype 不注册（`destroyBean` 手动）；`DisposableBeanAdapter.destroy`：DestructionAwareBPP（@PreDestroy）→DisposableBean.destroy（外部管理则跳过）→AutoCloseable.close（若推断 close）或 destroyMethods（多个；0 参或单 boolean=true；Future.get；reactive await）；异常只 warn 继续；推断：`@Bean` 默认 `destroyMethod="(inferred)"`，DisposableBean 跳过推断，ExecutorService→shutdown（close 非 ExecutorService 默认实现则 close），AutoCloseable→close，否则 public close 再 shutdown；`destroyMethod=""` 关推断；`destroySingletons` 逆序 disposableBeans 并清依赖/缓存。 |
-| FactoryBean 与短路/BPP 边界？ | `getBean("x")` 返回 FactoryBean 产品，`&x` 返回 FactoryBean 本体；`getObjectForBeanInstance` 处理 `&`/非 FactoryBean→`BeanIsNotAFactoryException`；`getObjectFromFactoryBean` 在 singletonLock+synchronized(factory) 双检 `factoryBeanObjectCache`，`getObject()` 后（非 synthetic）`postProcessObjectFromFactoryBean`→`applyBeanPostProcessorsAfterInitialization`（产品也 AOP 代理）；FactoryBean 本身走正常创建/初始化/销毁注册；`postProcessBeforeInstantiation` 返回非 null 短路 doCreateBean，不 populate/Aware/init/销毁注册，仅再 `postProcessAfterInitialization`；BPP before/after 返回 null 终止链返回上一个结果；`postProcessAfterInstantiation=false` 跳过 populate；`postProcessProperties=null` 跳过 apply。 |
-| 常见异常/坑/6.2 变化？ | `Could not find an init/destroy method...`=方法名错/enforce=true（@Bean initMethod/destroyMethod/XML）；`Cannot apply property values to null instance/record`=NullBean 或 record 配属性；`BeanCurrentlyInCreationException`=prototype 重入/循环依赖/AOP 包装后 raw 注入；`BeanIsNotAFactoryException`=对普通 bean 用 &；`BeanCreationException("BeanPostProcessor before instantiation of bean failed")`=beforeInstantiation BPP 异常；`Invalid destruction signature`=销毁方法校验失败；prototype 不自动销毁；@PostConstruct 使用 `jakarta.annotation`（Spring 6），CommonAnnotationBeanPostProcessor 必需；@Bean 默认 destroyMethod inferred，DisposableBean 跳过推断；6.2 `initMethodNames`/`destroyMethodNames` 数组、@Bean(bootstrap=BACKGROUND) backgroundInit、`DisposableBeanAdapter` 支持 Future/reactive 异步销毁、defaultCandidate/fallback；BPP @Order 不生效，程序化注册按顺序。 |
+| Bean 的完整生命周期顺序？ | doGetBean（缓存/合并定义/scope/依赖）→createBean（resolveBeanClass、postProcessBeforeInstantiation 可短路）→doCreateBean：createBeanInstance（supplier/工厂方法/autowireConstructor/instantiateBean）→MergedBeanDefinitionPostProcessor→提前暴露（条件）→populateBean（postProcessAfterInstantiation→autowire→postProcessProperties→applyPropertyValues）→initializeBean（Aware→BPP before→afterPropertiesSet→initMethod→BPP after）→early ref 核对→registerDisposableBeanIfNecessary；销毁：DestructionAwareBPP（@PreDestroy）→DisposableBean→AutoCloseable/自定义；prototype 不自动销毁。 |
+| 实例化有哪几种方式？ | supplier（args==null 且 instanceSupplier 非空）→instantiateUsingFactoryMethod（@Bean/XML factory-method，静态/实例）→缓存的 resolvedConstructorOrFactoryMethod→determineConstructorsFromBeanPostProcessors + autowire 条件（候选/autowireMode=CONSTRUCTOR/constructorArgumentValues/args/preferredConstructors）→instantiateBean（InstantiationStrategy + BeanWrapper）；CGLIB 策略用于 lookup/replace method；构造器缓存锁 constructorArgumentLock；非 public 需 nonPublicAccessAllowed；abstract 定义抛 BeanIsAbstractException。 |
+| populateBean 做了什么/三类注入区别？ | 非 synthetic 的 postProcessAfterInstantiation 返回 false 就跳过；XML autowire byName/byType 按属性补依赖并登记 dependent；postProcessProperties（@Autowired/@Value 由 AABPP，@Resource 由 CommonAnnotationBPP，返回 null 跳过）；dependencyCheck；applyPropertyValues（BeanDefinitionValueResolver 解析 ref/inner bean/转换后 BeanWrapper 写入）；构造器注入在实例化阶段，字段/方法注入在 postProcessProperties，XML property 在 applyPropertyValues。 |
+| initializeBean 的 Aware/BPP/init 顺序？ | invokeAwareMethods 只处理 BeanNameAware/BeanClassLoaderAware/BeanFactoryAware；其它 Aware 由 ApplicationContextAwareProcessor（BPP before）等处理；before 链返回 null 停止并保留前一个结果（@PostConstruct 在此）；invokeInitMethods 先 afterPropertiesSet（外部管理则跳过）再 initMethodNames（跳过空/同名/外部管理，找不到且 enforce=true 抛 Could not find an init method...，InvocationTargetException 解包）；after 链执行 AOP 代理，返回 null 停止；synthetic 跳过 before/after；BPP 有 5 类接口分工；程序化注册的 BPP 不排序，@Order 无效。 |
+| 销毁如何做/推断规则/顺序/异常？ | registerDisposableBeanIfNecessary 只在 !prototype &amp;&amp; requiresDestruction 时注册；singleton→DisposableBeanAdapter；自定义 scope→registerDestructionCallback；prototype 不注册（手动 destroyBean）；destroy()：DestructionAwareBPP（@PreDestroy）→DisposableBean.destroy（外部管理跳过）→AutoCloseable.close 或 destroyMethods（0 参或单 boolean=true；Future.get；reactive await），异常只 warn 继续；推断：默认 (inferred)，DisposableBean 跳过，ExecutorService→shutdown（子类自实现 close 则 close），AutoCloseable→close，否则 public close 再 shutdown；destroyMethod="" 关闭推断；destroySingletons 逆序并清依赖/缓存。 |
+| FactoryBean 与短路/BPP 边界？ | getBean("x") 取产品，&amp;x 取本体；getObjectForBeanInstance 处理 &amp;/非 FactoryBean（BeanIsNotAFactoryException）；getObjectFromFactoryBean 在锁下双检 factoryBeanObjectCache，getObject() 后（非 synthetic）postProcessObjectFromFactoryBean→applyBeanPostProcessorsAfterInitialization，产品也被 AOP 包装；FactoryBean 本身走正常创建/初始化/销毁注册；postProcessBeforeInstantiation 非 null 短路 doCreateBean，不 populate/Aware/init/销毁注册，仅再 afterInitialization；before/after 返回 null 停止链并保留上一个结果；afterInstantiation=false 跳过 populate；properties=null 跳过 apply。 |
+| 常见异常/坑/6.2 变化？ | Could not find an init/destroy method...=方法名错/enforce=true；Cannot apply property values to null instance/record=NullBean 或 record 配 setter；BeanCurrentlyInCreationException=prototype 重入/循环依赖/早期 raw 注入；BeanIsNotAFactoryException=对普通 bean 用 &amp;；BeanCreationException("BeanPostProcessor before instantiation of bean failed")=beforeInstantiation BPP 异常；Invalid destruction signature=销毁方法校验；prototype 不自动销毁；@PostConstruct 用 jakarta.annotation；@Bean 默认 destroyMethod inferred；6.2 数组化 init/destroy、`@Bean(bootstrap=BACKGROUND)`、Future/reactive 销毁等待、defaultCandidate/fallback；BPP 的 @Order 不生效。 |
 
 ## 八、写在最后
 
-SP2 把 SP1 的“注册”推进到“创建与销毁”：`AbstractBeanFactory.doGetBean` 负责缓存/parent/scope/dependsOn/FactoryBean 入口；`AbstractAutowireCapableBeanFactory.createBean` 用 `postProcessBeforeInstantiation` 提供短路代理入口，`doCreateBean` 用 `createBeanInstance`（supplier/工厂方法/构造器）→`MergedBeanDefinitionPostProcessor`→条件性 earlySingletonExposure→`populateBean`（postProcessAfterInstantiation/XML autowire/postProcessProperties/applyPropertyValues）→`initializeBean`（Aware→BPP before→afterPropertiesSet→initMethod→BPP after）→early ref 检查→`registerDisposableBeanIfNecessary` 串起 Bean 生命周期；销毁由 `DisposableBeanAdapter` 统一 `DestructionAwareBeanPostProcessor`（@PreDestroy）/`DisposableBean`/`AutoCloseable`/推断或显式 destroy 方法，singleton 从 `disposableBeans` 逆序销毁，prototype 需自行清理；`FactoryBean` 产品与本体通过 `&`/`getObjectFromFactoryBean` 分离，产品再经 afterInitialization BPP；`BeanPostProcessor` 的 null/false 返回值就是短路开关，构造器/属性注入/循环依赖/代理时机都是这条生命周期的插槽。下一篇 SP3 进入 **@Autowired 依赖注入**：`AutowiredAnnotationBeanPostProcessor` 如何收集 `@Autowired/@Value` 注入点、`DefaultListableBeanFactory.resolveDependency`/`doResolveDependency`、`DependencyDescriptor`/`QualifierAnnotationAutowireCandidateResolver` 与 `@Primary/@Priority/@Qualifier` 的选择、`ObjectProvider`/`Optional`/数组/集合/Map 的依赖解析，解释“构造器注入、字段注入、方法注入分别在生命周期的哪一步发生”。
+SP2 把 SP1 的“定义注册”推进到“对象创建与销毁”。AbstractBeanFactory.doGetBean 负责缓存、父容器、scope 与 dependsOn 的入口决策；AbstractAutowireCapableBeanFactory.createBean 用 postProcessBeforeInstantiation 提供短路代理入口；doCreateBean 用 createBeanInstance（supplier/工厂方法/构造器）→MergedBeanDefinitionPostProcessor→条件性提前暴露→populateBean（afterInstantiation/XML autowire/postProcessProperties/applyPropertyValues）→initializeBean（Aware→BPP before→afterPropertiesSet→initMethod→BPP after）→early ref 核对→registerDisposableBeanIfNecessary 串起完整生命周期；销毁由 DisposableBeanAdapter 统一处理 DestructionAwareBeanPostProcessor（@PreDestroy）、DisposableBean、AutoCloseable 与推断/显式 destroy 方法，单例按 disposableBeans 逆序销毁，prototype 需自行清理；FactoryBean 产品与本体通过 &amp; 与 getObjectFromFactoryBean 分离，产品仍会经过 afterInitialization 的 BPP。
 
-> **本文校验**：Spring Framework 6.2.19（tag `v6.2.19`，commit `6214eae8bd02c2ed7ab382bb8d16a9cc6de49522`；Java 17+，Jakarta EE 命名空间）；代码片段来自 6.2.19 源码节选，依据包括 `AbstractBeanFactory`、`AbstractAutowireCapableBeanFactory`、`DisposableBeanAdapter`、`DefaultSingletonBeanRegistry`、`FactoryBeanRegistrySupport`、`SimpleInstantiationStrategy`、`InitializingBean`、`DisposableBean`、`FactoryBean`、`BeanPostProcessor`、`InstantiationAwareBeanPostProcessor`、`DestructionAwareBeanPostProcessor`、`MergedBeanDefinitionPostProcessor`、`SmartInstantiationAwareBeanPostProcessor`、`BeanNameAware`、`BeanClassLoaderAware`、`BeanFactoryAware`、`AutowiredAnnotationBeanPostProcessor`、`Bean`、`ApplicationContextAwareProcessor` 等；默认值与细节以 6.2.19 源码为准。
+下一篇 SP3 进入 **@Autowired 依赖注入**：AutowiredAnnotationBeanPostProcessor 如何收集 `@Autowired/@Value` 注入点、DefaultListableBeanFactory.resolveDependency/doResolveDependency 的六步查找、DependencyDescriptor 与 QualifierAnnotationAutowireCandidateResolver 的候选筛选、@Primary/@Priority/@Qualifier/@Fallback/@Lazy 的选择顺序、ObjectProvider/Optional/数组/集合/Map 的依赖解析，并解释“构造器注入、字段注入、方法注入分别落在生命周期的哪一步”。
+
+> **本文校验**：Spring Framework 6.2.19（tag v6.2.19，commit 6214eae8bd02c2ed7ab382bb8d16a9cc6de49522；Java 17+，Jakarta EE 命名空间）；代码片段来自 6.2.19 源码节选，依据包括 AbstractBeanFactory、AbstractAutowireCapableBeanFactory、DisposableBeanAdapter、DefaultSingletonBeanRegistry、FactoryBeanRegistrySupport、SimpleInstantiationStrategy、InitializingBean、DisposableBean、FactoryBean、BeanPostProcessor、InstantiationAwareBeanPostProcessor、DestructionAwareBeanPostProcessor、MergedBeanDefinitionPostProcessor、SmartInstantiationAwareBeanPostProcessor、BeanNameAware、BeanClassLoaderAware、BeanFactoryAware、AutowiredAnnotationBeanPostProcessor、Bean、ApplicationContextAwareProcessor 等；默认值与细节以 6.2.19 源码为准。

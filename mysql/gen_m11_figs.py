@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, SUB, TEAL, card, header, render,  # noqa: E402
+from mobile_fig import (AMBER, BLUE, PURPLE, SUB, TEAL, card, footer_box, header, render,  # noqa: E402
                         rows_card, section, step, svg, txt, M)
 
 BASE = Path(__file__).resolve().parent
@@ -78,7 +78,56 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一条事务从主库到从库的端到端链路", "binlog → relay log → 回放",
+                  ["输入：主库提交（binlog 已写/刷盘）", "输出：从库数据更新，或等待/复制中断"])
+
+    y = section(b, y, "① 源库：写 binlog 并发发送")
+    y = step(b, y, "提交 / 写 binlog", "GTID 事件 + 行事件；sync_binlog 控制刷盘", BLUE)
+    y = step(b, y, "Binlog_sender::send_binlog", "按 file:pos 或 GTID 集合读事件", BLUE)
+    y = step(b, y, "send_events", "before/after_send_event；半同步收 ACK", BLUE,
+             arrow_next=False)
+
+    y = section(b, y, "② 从库：收事件、写 relay log")
+    y = step(b, y, "handle_slave_io", "mysql_binlog_fetch → after_read_event", TEAL)
+    y = step(b, y, "queue_event", "写 relay log；after_queue_event 回 ACK", TEAL,
+             arrow_next=False)
+
+    y = section(b, y, "③ 从库：回放")
+    y = step(b, y, "handle_slave_sql", "协调线程读 relay log；分给 worker", PURPLE)
+    y = step(b, y, "worker apply", "回放事务；preserve_commit_order 控提交", PURPLE)
+
+    y = footer_box(b, y, ["Master_info：源库位点；Relay_log_info：relay 位点",
+                          "GTID：gtid_executed 集合替代 file:pos"])
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · 延迟定位与读写分离决策", "先判断延迟在哪一段，再决定读哪里",
+                  ["输入：从库延迟 / 写后读请求", "输出：定位瓶颈 + 路由策略"])
+
+    y = section(b, y, "① 延迟发生在哪一段")
+    y = rows_card(b, y, [
+        ("源库 dump / binlog", "大事务、长事务不落盘、binlog 增长"),
+        ("网络 + IO 线程", "网络抖动、relay log 写入慢、磁盘满"),
+        ("SQL / worker 回放", "单线程、大事务/DDL、从库慢查询/锁等待"),
+        ("提交顺序", "preserve_commit_order 让 worker 等前序提交"),
+    ], color=BLUE)
+
+    y = section(b, y, "② 读写分离决策")
+    y = card(b, y, ["要读己之写 → 写后读走主库",
+                    "能等 → WAIT_FOR_EXECUTED_GTID_SET",
+                    "可弱一致 → 从库 + 延迟监控",
+                    "半同步只保证 binlog 到 IO，不保证回放"], color=AMBER)
+
+    y = footer_box(b, y, ["Seconds_Behind_Source 不可全信",
+                          "看 Retrieved_Gtid_Set 与 Executed_Gtid_Set 的差"])
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/m11-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-replication.png", FIG_DIR / "web" / "fig1-replication.jpg")
+    for name, fn in (("fig1-replication", fig1), ("fig2-replica-flow", fig2),
+                     ("fig3-lag-decision", fig3)):
+        svg_path = Path(f"/tmp/m11-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

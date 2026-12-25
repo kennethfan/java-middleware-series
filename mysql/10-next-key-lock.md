@@ -6,9 +6,9 @@
 >
 > 「Java 常用中间件源码深挖」之 MySQL 子系列第十篇（核心篇）。M8 讲了 MVCC 的快照读，M9 讲了锁模式与兼容矩阵，这一篇讲 **next-key lock 如何挡住幻读**：三种精确模式、加锁规则的源码、插入意向锁、唯一键检查与死锁。
 >
-> **源码版本**：MySQL 8.0.40（tag `mysql-8.0.40`），涉及 `storage/innobase/include/lock0lock.h`、`lock0priv.h`、`lock0types.h`、`trx0trx.h`、`lock/lock0lock.cc`、`row/row0sel.cc`、`row/row0ins.cc`、`btr/btr0cur.cc`、`handler/ha_innodb.cc` 等。
+> **源码版本**：MySQL 8.0.40（tag mysql-8.0.40），涉及 storage/innobase/include/lock0lock.h、lock0priv.h、lock0types.h、trx0trx.h、lock/lock0lock.cc、row/row0sel.cc、row/row0ins.cc、btr/btr0cur.cc、handler/ha_innodb.cc 等。
 >
-> **注意**：总纲的源码锚点 `lock0lock.ic` 在 8.0.40 中主要是小工具；next-key 的精确模式在 `lock0lock.h`，加锁决策在 `row0sel.cc`，插入意向锁在 `lock0lock.cc`，本文以真实文件为准。
+> **注意**：总纲的源码锚点 lock0lock.ic 在 8.0.40 中主要是小工具；next-key 的精确模式在 lock0lock.h，加锁决策在 row0sel.cc，插入意向锁在 lock0lock.cc，本文以真实文件为准。
 
 ---
 
@@ -17,26 +17,34 @@
 | 模式 | 值 | 含义 |
 |---|---|---|
 | **`LOCK_ORDINARY`** | 0 | **next-key lock** = 记录锁 + 记录前面的间隙锁（默认） |
-| **`LOCK_GAP`** | 512 | **间隙锁**：只锁记录前面的间隙，不锁记录本身 |
-| **`LOCK_REC_NOT_GAP`** | 1024 | **记录锁**：只锁记录，不锁间隙 |
-| `LOCK_INSERT_INTENTION` | 2048 | **插入意向锁**：插入时放在间隙上的等待锁 |
+| **LOCK_GAP** | 512 | **间隙锁**：只锁记录前面的间隙，不锁记录本身 |
+| **LOCK_REC_NOT_GAP** | 1024 | **记录锁**：只锁记录，不锁间隙 |
+| LOCK_INSERT_INTENTION | 2048 | **插入意向锁**：插入时放在间隙上的等待锁 |
 
-**RR 下默认用 `LOCK_ORDINARY`**（next-key lock）；当查询能唯一确定一行（唯一索引等值且非删除标记）时退化成 `LOCK_REC_NOT_GAP`；等值查询向右扫描、最后一个不满足条件的记录只加 `LOCK_GAP`。
+**RR 下默认用 LOCK_ORDINARY**（next-key lock）；当查询能唯一确定一行（唯一索引等值且非删除标记）时退化成 LOCK_REC_NOT_GAP；等值查询向右扫描、最后一个不满足条件的记录只加 LOCK_GAP。
 
-**RC 下不锁间隙**：`trx->skip_gap_locks()` 为 true，精确模式一律 `LOCK_REC_NOT_GAP`。
+**RC 下不锁间隙**：trx-&gt;skip_gap_locks() 为 true，精确模式一律 LOCK_REC_NOT_GAP。
+
+这三种模式不是三个独立的锁类型，而是 type_mode 上的标志组合：LOCK_ORDINARY 是"记录锁 + 前面的间隙"的默认组合，LOCK_GAP 只保留间隙部分，LOCK_REC_NOT_GAP 只保留记录部分。理解"默认是 next-key，特殊场景才退化"比死记三种名字更重要——M9 的 has_to_wait 正是根据这些标志判定兼容性，所以"锁不锁间隙"直接决定插入会不会被阻塞。
 
 ---
 
 ## 二、背景：幻读从哪来
 
-- **快照读**（普通 `SELECT`）：MVCC 用 ReadView 保证同一事务读到的版本一致，新插入的行 `DB_TRX_ID >= m_low_limit_id` 不可见（M8）——**不会幻读**
-- **当前读**（`SELECT ... FOR UPDATE`、`UPDATE`、`DELETE`）：读最新版本并加锁；如果只锁"存在的记录"，别的事务在**间隙里插入新行**，下一次当前读就会多出一行——**幻读**
+- **快照读**（普通 SELECT）：MVCC 用 ReadView 保证同一事务读到的版本一致，新插入的行 DB_TRX_ID &gt;= m_low_limit_id 不可见（M8）——**不会幻读**；
+- **当前读**（SELECT ... FOR UPDATE、UPDATE、DELETE）：读最新版本并加锁；如果只锁"存在的记录"，别的事务在**间隙里插入新行**，下一次当前读就会多出一行——**幻读**。
 
 **例子**：
 
-![代码 1](10-next-key-lock-figs/code-1.png)
+1. 事务 A（RR）：SELECT &#42; FROM t WHERE id &gt; 10 FOR UPDATE;——当前只有 `id=20`；
+2. 事务 B：INSERT INTO t VALUES (15);——插在间隙 (10, 20)；
+3. 事务 A 再执行同一条当前读：结果多出 id=15 → 幻读。
 
-**InnoDB 的解法**：RR 下给 `id=20` 加 next-key lock，锁住 `(10, 20]` 这个范围；事务 B 插入 15 时要拿**插入意向锁**，它和间隙锁冲突 → 事务 B 等待。
+**InnoDB 的解法**：RR 下给 id=20 加 next-key lock，锁住 (10, 20&#93; 这个范围；事务 B 插入 15 时要拿**插入意向锁**，它和间隙锁冲突 → 事务 B 等待。
+
+这里要分清"哪些读需要防幻读"：快照读靠 MVCC 快照即可，事务内的一致性由 ReadView 保证；只有**当前读**需要锁住"还不存在的行可能插入的间隙"。所以 next-key lock 只出现在加锁读/DML 路径，普通 SELECT 根本不会走到 sel_set_rec_lock。
+
+为什么"锁住已存在的行"不够：当前读读的是最新已提交版本，别的事务新插入的行并不在事务 A 已锁住的记录集合里；如果不锁间隙，B 插入 15 时不需要等待任何已有记录上的记录锁。只有把"间隙"也锁住，B 的插入意向锁才会冲突并等待。换句话说，next-key lock 防的不是"改已有行"，而是"在范围内新增行"——这也是它和记录锁最本质的区别。
 
 ---
 
@@ -46,146 +54,163 @@
 
 ### 3.1 三种精确模式的定义
 
-![代码 2](10-next-key-lock-figs/code-2.png)
+![代码 1](10-next-key-lock-figs/code-1.png)
 
-**`type_mode` 里这几位决定"锁到哪"**（M9 讲过布局）：
+**type_mode 里这几位决定"锁到哪"**（M9 讲过布局）：
 
-- `LOCK_ORDINARY`（0）：next-key lock
-- `LOCK_GAP`（512）：只锁间隙
-- `LOCK_REC_NOT_GAP`（1024）：只锁记录
-- `LOCK_INSERT_INTENTION`（2048）：插入意向锁
+- LOCK_ORDINARY（0）：next-key lock；
+- LOCK_GAP（512）：只锁间隙；
+- LOCK_REC_NOT_GAP（1024）：只锁记录；
+- LOCK_INSERT_INTENTION（2048）：插入意向锁。
+
+注释里有一句关键信息：LOCK_REC_NOT_GAP 会用于"唯一键检索"以及"READ COMMITTED 下的普通加锁 SELECT"——这正是后文两个退化条件的出处。
 
 ### 3.2 隔离级别决定要不要锁间隙
 
-![代码 3](10-next-key-lock-figs/code-3.png)
+![代码 2](10-next-key-lock-figs/code-2.png)
 
-- **RC / READ_UNCOMMITTED**：`skip_gap_locks() == true` → 不锁间隙，且半一致性读可用
-- **RR / SERIALIZABLE**：`skip_gap_locks() == false` → 锁间隙（next-key）
-- `allow_semi_consistent()`、`releases_non_matching_rows()` 都直接返回 `skip_gap_locks()`
+- **RC / READ_UNCOMMITTED**：`skip_gap_locks() == true` → 不锁间隙，且半一致性读可用；
+- **RR / SERIALIZABLE**：skip_gap_locks() == false → 锁间隙（next-key）；
+- allow_semi_consistent()、releases_non_matching_rows() 都直接返回 skip_gap_locks()。
+
+这解释了为什么"改隔离级别"能立刻改变加锁行为：skip_gap_locks() 是运行时按事务隔离级别判断的，不是建表时写死的。也解释了 RC 下死锁少、并发高的原因——少了一层间隙锁。
 
 ### 3.3 间隙锁的兼容性（回顾 M9）
 
-- **间隙锁之间互相兼容**（都是 `LOCK_GAP` 时不冲突）
-- **间隙锁与插入意向锁冲突**：`has_to_wait` 里，普通 gap 锁不等待任何锁，但 `LOCK_INSERT_INTENTION` 需要等 gap 锁
-- 记录锁（`LOCK_REC_NOT_GAP`）不等待 gap 锁；gap 锁不等待 `LOCK_REC_NOT_GAP`
-- 所以"锁住间隙"才能挡住插入，而不是靠记录锁
+- **间隙锁之间互相兼容**（都是 LOCK_GAP 时不冲突）；
+- **间隙锁与插入意向锁冲突**：has_to_wait 里，普通 gap 锁不等待任何锁，但 LOCK_INSERT_INTENTION 需要等 gap 锁；
+- 记录锁（LOCK_REC_NOT_GAP）不等待 gap 锁；gap 锁不等待 LOCK_REC_NOT_GAP；
+- 所以"锁住间隙"才能挡住插入，而不是靠记录锁。
+
+**一个容易混淆的点**：间隙锁"互相兼容"不等于"间隙上没有锁"。多个事务可以同时持有同一个间隙的 gap 锁，彼此不阻塞；但只要存在任一 gap 锁，插入意向锁就要等。因此用 data_locks 排查时，看到多个 X,GAP 并不矛盾，真正要看的是"有没有 INSERT_INTENTION 在等"。也正因为 gap 锁会保留到事务结束，长事务持有的 gap 锁会长期挡住该间隙的插入，延迟往往不是当前 SQL 的问题。
 
 ---
 
 ## 四、关键流程：RR 下的加锁决策
 
+下图把"隔离级别开关 → 扫描记录 → 选锁类型 → 插入冲突"串成一条端到端路径：
+
+![RR 当前读的加锁决策流程](10-next-key-lock-figs/fig2-lock-decision.png)
+
 ### 4.1 什么时候锁间隙
 
-![代码 4](10-next-key-lock-figs/code-4.png)
+![代码 3](10-next-key-lock-figs/code-3.png)
 
-- 默认 `set_also_gap_locks = true`（RR）
-- RC 下的普通加锁读会把它置为 `false` → 后续的 gap 锁分支全部跳过
-- 临时表/DD 表有 `table->skip_gap_locks()`，也不锁间隙
+- 默认 set_also_gap_locks = true（RR）；
+- RC 下的普通加锁读会把它置为 false → 后续的 gap 锁分支全部跳过；
+- 临时表/DD 表有 table-&gt;skip_gap_locks()，也不锁间隙。
+
+这行判断是整篇的"总开关"：所有后续的 LOCK_ORDINARY/LOCK_GAP 选择，最终都受 set_also_gap_locks 与 trx-&gt;skip_gap_locks() 控制。读源码时先找这个开关，再看每条分支，就不会被局部逻辑绕晕。
 
 ### 4.2 唯一索引等值查询：退化为记录锁
 
-![代码 5](10-next-key-lock-figs/code-5.png)
+![代码 4](10-next-key-lock-figs/code-4.png)
 
-![代码 6](10-next-key-lock-figs/code-6.png)
+**unique_search 的四个条件**：
 
-**`unique_search` 的四个条件**：
+1. match_mode == ROW_SEL_EXACT（等值精确匹配）；
+2. 索引是唯一索引（dict_index_is_unique）；
+3. 搜索元组的字段数 = 索引唯一键字段数（dict_index_get_n_unique）；
+4. 聚簇索引，或二级索引的搜索值不含 NULL（唯一二级索引允许 NULL 重复）。
 
-1. `match_mode == ROW_SEL_EXACT`（等值精确匹配）
-2. 索引是唯一索引（`dict_index_is_unique`）
-3. 搜索元组的字段数 = 索引唯一键字段数（`dict_index_get_n_unique`）
-4. 聚簇索引，或二级索引的搜索值不含 NULL（唯一二级索引允许 NULL 重复）
-
-满足时：`gap_can_intersect_range = false` → 加锁类型变成 **`LOCK_REC_NOT_GAP`**（只锁记录）。
+满足时：gap_can_intersect_range = false → 加锁类型变成 **LOCK_REC_NOT_GAP**（只锁记录）。
 
 > 注意注释里的坑：**唯一二级索引如果包含 NULL，可以有多个 NULL 行**，所以带 NULL 的等值查询不能退化成记录锁。
 
+四个条件里，index-&gt;is_clustered() 这一条也要看清楚：聚簇索引主键不允许 NULL，所以聚簇唯一等值一定只可能命中一行；二级唯一索引则要额外检查 !dtuple_contains_null(search_tuple)。如果搜索值是 NULL，唯一索引里可能有多条 NULL 记录（SQL 语义里 NULL 不等于 NULL，唯一约束允许重复 NULL），此时"最多命中一行"的前提不成立，必须保留间隙锁。
+
 ### 4.3 等值查询向右遍历：最后不满足的记录加间隙锁
 
-![代码 7](10-next-key-lock-figs/code-7.png)
+match_mode == ROW_SEL_EXACT 时，如果扫描到的记录与 search_tuple 比较不相等（cmp_dtuple_rec(...) != 0），且 set_also_gap_locks &amp;&amp; !trx-&gt;skip_gap_locks()、是加锁读、不是空间索引，则对这条"不满足条件的记录"调用 sel_set_rec_lock(..., LOCK_GAP, ...)，然后返回 DB_RECORD_NOT_FOUND。
 
-- 等值查询沿索引扫描到第一个"不满足条件"的记录时，给它加 **`LOCK_GAP`**（锁它前面的间隙），而不是 `LOCK_ORDINARY`
-- 这就是经典规则"等值查询向右遍历，最后一个值不满足条件时，next-key lock 退化为间隙锁"
-- 如果这个不满足条件的记录是 supremum（页尾），gap 锁加在 supremum 上
+- 等值查询沿索引扫描到第一个"不满足条件"的记录时，给它加 **LOCK_GAP**（锁它前面的间隙），而不是 LOCK_ORDINARY；
+- 这就是经典规则"等值查询向右遍历，最后一个值不满足条件时，next-key lock 退化为间隙锁"；
+- 如果这个不满足条件的记录是 supremum（页尾），gap 锁加在 supremum 上。
+
+**为什么锁在"不满足条件的记录"上**：间隙锁的语义是"这条记录前面的间隙"。要锁住 id=20 前面的 (10,20)，既可以在 20 上加 next-key，也可以在下一个不满足条件的记录上加 gap。等值扫描向右走到第一个不等于目标值的记录时，目标值所在的范围正好是"它的前一个间隙"，所以给它加 LOCK_GAP 就够，不必把记录本身也锁住。
 
 ### 4.4 正常匹配的记录：next-key lock
 
-![代码 8](10-next-key-lock-figs/code-8.png)
+正常匹配到的记录默认加 LOCK_ORDINARY（next-key）；之后再根据 row_compare_row_to_range 的判定决定是否退化成 LOCK_REC_NOT_GAP 或 LOCK_GAP：
 
-**正常匹配到的记录加 `LOCK_ORDINARY`（next-key）**；之后再根据 `row_compare_row_to_range` 的判定决定是否退化成 `LOCK_REC_NOT_GAP` 或 `LOCK_GAP`：
-
-![代码 9](10-next-key-lock-figs/code-9.png)
+![代码 5](10-next-key-lock-figs/code-5.png)
 
 **决策表**：
 
-| `row_can_be_in_range` | `gap_can_intersect_range` | 加锁类型 |
+| row_can_be_in_range | gap_can_intersect_range | 加锁类型 |
 |---|---|---|
-| true | true | `LOCK_ORDINARY`（next-key） |
-| true | false | `LOCK_REC_NOT_GAP`（记录锁） |
-| false | true | `LOCK_GAP`（间隙锁） |
+| true | true | LOCK_ORDINARY（next-key） |
+| true | false | LOCK_REC_NOT_GAP（记录锁） |
+| false | true | LOCK_GAP（间隙锁） |
 | false | false | 记录不在范围，跳过 |
 
-**反向扫描（`ORDER BY ... DESC`）**：会在下一条记录上加 `LOCK_GAP`，防止幻读：
+两个布尔值分别回答"这行会不会命中"和"这个间隙里会不会再出现命中的行"。前者由匹配结果决定，后者由唯一性/隔离级别/扫描方向等条件决定。把这张表记住，再看 row_compare_row_to_range 里一长串 if，就只是"在什么情况下把 gap_can_intersect_range 置 false"。
 
-![代码 10](10-next-key-lock-figs/code-10.png)
+下图把这个 2×2 决策表和三个让 gap 变成 false 的开关画在一起：
 
-### 4.5 插入意向锁：挡住幻读的那把锁
+![加锁类型决策矩阵](10-next-key-lock-figs/fig3-lock-matrix.png)
 
-![代码 11](10-next-key-lock-figs/code-11.png)
+### 4.5 反向扫描（ORDER BY ... DESC）
+
+反向扫描时，会在"下一条记录"上加 LOCK_GAP，防止幻读：
+
+![代码 6](10-next-key-lock-figs/code-6.png)
+
+反向扫描的"下一个可能插入的位置"在另一侧，所以它锁的是 next_rec，而不是当前记录前面的间隙。这也是"同样的范围查询，正序和倒序加锁不同"的源码原因；如果业务同时有正反序查询，要注意它们锁住的间隙可能不同。
+
+### 4.6 插入意向锁：挡住幻读的那把锁
+
+![代码 7](10-next-key-lock-figs/code-7.png)
 
 **插入的流程**：
 
-1. 插入位置在 `rec` 之后、`next_rec` 之前 → 间隙属于 `next_rec` 的"前面的间隙"
-2. 如果 `next_rec` 上**没有任何锁** → 不用插意向锁（`*inherit = false`），直接插
-3. 有锁 → 用 `LOCK_X | LOCK_GAP | LOCK_INSERT_INTENTION` 检查冲突（`lock_rec_other_has_conflicting`）
-4. 与 `next_rec` 上的 gap 锁冲突 → **入等待队列**（`RecLock::add_to_waitq`）
-5. 等待满足后插入；新记录继承后继记录的 gap 锁（`inherit`）
+1. 插入位置在 rec 之后、next_rec 之前 → 间隙属于 next_rec 的"前面的间隙"；
+2. 如果 next_rec 上**没有任何锁** → 不用插意向锁（&#42;inherit = false），直接插；
+3. 有锁 → 用 LOCK_X &#124; LOCK_GAP &#124; LOCK_INSERT_INTENTION 检查冲突（lock_rec_other_has_conflicting）；
+4. 与 next_rec 上的 gap 锁冲突 → **入等待队列**（RecLock::add_to_waitq）；
+5. 等待满足后插入；新记录继承后继记录的 gap 锁（inherit）。
 
 **关键**：插入意向锁**只和 gap 锁冲突**（以及和记录锁的 gap 部分）；它不和记录锁本身冲突（因为插入的是间隙，不是那条记录）。所以：
 
-- 事务 A 的 next-key lock 锁了 `(10, 20]` → 事务 B 插 15 时，15 的"后继记录"是 20，20 上有 A 的 gap 锁 → B 等
-- 事务 A 只锁了记录 20（`LOCK_REC_NOT_GAP`）→ 20 上只有记录锁，没有 gap 锁 → B 可以插 15
+- 事务 A 的 next-key lock 锁了 (10, 20&#93; → 事务 B 插 15 时，15 的"后继记录"是 20，20 上有 A 的 gap 锁 → B 等；
+- 事务 A 只锁了记录 20（LOCK_REC_NOT_GAP）→ 20 上只有记录锁，没有 gap 锁 → B 可以插 15。
 
-### 4.6 唯一键重复检查：S 锁 + next-key
+### 4.7 唯一键重复检查：S 锁 + next-key
 
-插入唯一二级索引时，要先检查重复；这个检查也加锁：
+插入唯一二级索引前，要先检查重复；这个检查也会加锁。row_ins_scan_sec_index_for_duplicate 里的锁类型选择是：
 
-![代码 12](10-next-key-lock-figs/code-12.png)
-
-**RR 下**：
-
-- 相等键的记录 → `LOCK_ORDINARY`（next-key）
-- 第一个不等的后继记录（`is_next`）→ `LOCK_GAP`
-- supremum → `LOCK_ORDINARY`（等价于 gap 锁，可与位图合并）
-
-**RC 下**（`skip_gap_locks`）：跳过 supremum、跳过 next 的 gap 锁，相等记录只加 `LOCK_REC_NOT_GAP`。
+- **RR 下**：相等键的记录 → LOCK_ORDINARY（next-key）；第一个不等的后继记录（is_next）→ LOCK_GAP；supremum → LOCK_ORDINARY（等价于 gap 锁，可与位图合并）；
+- **RC 下**（skip_gap_locks）：跳过 supremum、跳过 next 的 gap 锁，相等记录只加 LOCK_REC_NOT_GAP。
 
 **为什么要加锁**：两个事务同时插入相同的唯一键，如果都不加锁，可能都检查到"没有重复"然后都插入 → 唯一性被破坏。加 S 锁让后到的事务等待。
 
-### 4.7 经典加锁规则与源码对照
+这里的 S 锁（共享锁）不是"读锁"那么简单：它在唯一性检查期间阻止其他事务修改或删除相等键的记录，直到插入事务提交。RC 下因为不锁间隙，检查范围缩小到记录本身；RR 下则可能把相邻间隙也锁住，所以"插入唯一键"在 RR 下比 RC 更容易与范围查询互相阻塞。
+
+### 4.8 经典加锁规则与源码对照
 
 | 规则 | 源码依据 |
 |---|---|
-| 加锁基本单位是 next-key lock | `LOCK_ORDINARY` 是默认；`row_compare_row_to_range` 默认 `gap_can_intersect_range = true` |
-| 查找过程中访问到的记录才加锁 | `row_search_mvcc` 对扫描到的记录调 `sel_set_rec_lock` |
-| 唯一索引等值查询，next-key 退化为记录锁 | `unique_search` + `gap_can_intersect_range = false` → `LOCK_REC_NOT_GAP` |
-| 等值查询向右遍历，最后一个不满足的值加间隙锁 | `match_mode == ROW_SEL_EXACT` 不匹配时加 `LOCK_GAP` |
-| 唯一索引范围查询会访问到不满足条件的第一个值 | 范围扫描在第一个不满足条件的记录上加 `LOCK_GAP`（或 `LOCK_ORDINARY` 后跳过） |
-| RC 下不加间隙锁 | `skip_gap_locks()` → `set_also_gap_locks = false` |
+| 加锁基本单位是 next-key lock | LOCK_ORDINARY 是默认；row_compare_row_to_range 默认 `gap_can_intersect_range = true` |
+| 查找过程中访问到的记录才加锁 | row_search_mvcc 对扫描到的记录调 sel_set_rec_lock |
+| 唯一索引等值查询，next-key 退化为记录锁 | unique_search + gap_can_intersect_range = false → LOCK_REC_NOT_GAP |
+| 等值查询向右遍历，最后一个不满足的值加间隙锁 | match_mode == ROW_SEL_EXACT 不匹配时加 LOCK_GAP |
+| 唯一索引范围查询会访问到不满足条件的第一个值 | 范围扫描在第一个不满足条件的记录上加 LOCK_GAP（或 LOCK_ORDINARY 后跳过） |
+| RC 下不加间隙锁 | skip_gap_locks() → set_also_gap_locks = false |
 
-### 4.8 死锁：next-key lock 的代价
+### 4.9 死锁：next-key lock 的代价
 
 **经典死锁**：
 
-![代码 13](10-next-key-lock-figs/code-13.png)
+1. 事务 A：DELETE FROM t WHERE id = 5;——拿到 id=5 的 next-key lock（(?, 5&#93;）；
+2. 事务 B：DELETE FROM t WHERE id = 6;——拿到 id=6 的 next-key lock（(5, 6&#93;）；
+3. 事务 A：INSERT INTO t VALUES (6);——需要 (5,6&#93; 的插入意向锁 → 等 B；
+4. 事务 B：INSERT INTO t VALUES (5);——需要 (?,5&#93; 的插入意向锁 → 等 A。
 
-**死锁原因**：next-key lock 覆盖的范围互相重叠 + 插入意向锁等待。`innodb_lock_wait_timeout` 或死锁检测会回滚一个事务（M9 讲过检测流程）。
+**死锁原因**：next-key lock 覆盖的范围互相重叠 + 插入意向锁等待。innodb_lock_wait_timeout 或死锁检测会回滚一个事务（M9 讲过检测流程）。
 
-**避免方式**：
+**避免方式**：用 RC（不加 gap 锁）、减少范围加锁（= 查询、唯一索引）、让事务按固定顺序访问（减少交叉等待）、缩短事务。
 
-- 用 RC（不加 gap 锁）
-- 减少范围加锁（`=` 查询、唯一索引）
-- 让事务按固定顺序访问（减少交叉等待）
-- 缩短事务
+从设计上看，next-key lock 是用"空间（间隙）+ 并发"换"当前读的可重复性"：它让范围扫描期间插入也参与加锁协议，代价是锁定范围变大、插入被阻塞、死锁概率升高。所以它不是"越多越安全"；对读多写少、范围查询少的业务，RR 默认值足够；对高并发写入、范围更新多的业务，RC 往往是更务实的选择。
 
 ---
 
@@ -193,7 +218,7 @@
 
 ### 5.1 next-key lock vs 记录锁
 
-| | next-key（`LOCK_ORDINARY`） | 记录锁（`LOCK_REC_NOT_GAP`） |
+| | next-key（`LOCK_ORDINARY`） | 记录锁（LOCK_REC_NOT_GAP） |
 |---|---|---|
 | 防幻读 | 能（锁间隙） | 不能 |
 | 并发 | 低（间隙锁互相阻塞插入） | 高 |
@@ -203,27 +228,27 @@
 
 ### 5.2 为什么 RC 不锁间隙
 
-- RC 的语义允许"同一事务两次读结果不同" → 不需要防幻读
-- 不锁间隙 → 插入不被 gap 锁阻塞 → 并发更高、死锁更少
-- 代价：加锁读的结果可能随语句变化；主从复制需要 ROW 格式保证一致
+- RC 的语义允许"同一事务两次读结果不同" → 不需要防幻读；
+- 不锁间隙 → 插入不被 gap 锁阻塞 → 并发更高、死锁更少；
+- 代价：加锁读的结果可能随语句变化；主从复制需要 ROW 格式保证一致。
 
 ### 5.3 插入意向锁为什么存在
 
-- 如果插入不加锁，B 在 A 的 gap 锁范围内插入就不会等待 → 幻读
-- 如果插入直接拿普通 X 锁，又会和 gap 锁、记录锁混在一起，无法区分"插入"和"改行"
-- 插入意向锁（`LOCK_INSERT_INTENTION`）是专门的"我要在这个间隙插入"的声明，**只和 gap 锁冲突**，比普通 X 锁轻
+- 如果插入不加锁，B 在 A 的 gap 锁范围内插入就不会等待 → 幻读；
+- 如果插入直接拿普通 X 锁，又会和 gap 锁、记录锁混在一起，无法区分"插入"和"改行"；
+- 插入意向锁（LOCK_INSERT_INTENTION）是专门的"我要在这个间隙插入"的声明，**只和 gap 锁冲突**，比普通 X 锁轻。
 
 ### 5.4 唯一索引等值优化
 
-- 唯一索引等值查询最多命中一行 → 没必要锁间隙
-- 但**含 NULL 的唯一二级索引可以有多行 NULL** → 不能优化
-- `unique_search` 的 4 个条件就是把这个"可以安全优化"的情况精确圈出来
+- 唯一索引等值查询最多命中一行 → 没必要锁间隙；
+- 但**含 NULL 的唯一二级索引可以有多行 NULL** → 不能优化；
+- unique_search 的 4 个条件就是把这个"可以安全优化"的情况精确圈出来；只要有一个条件不满足（比如搜索值含 NULL），就回退到 next-key，保证"不唯一"的值也有正确的间隙保护。
 
 ### 5.5 间隙锁的代价
 
-- gap 锁之间互相兼容（不冲突），但**和插入意向锁冲突**
-- 大量间隙锁 → 插入被阻塞 → 死锁概率上升（经典删除+插入死锁）
-- 所以 RC 下 `skip_gap_locks` 被大量互联网业务采用
+- gap 锁之间互相兼容（不冲突），但**和插入意向锁冲突**；
+- 大量间隙锁 → 插入被阻塞 → 死锁概率上升（经典删除+插入死锁）；
+- 所以 RC 下 skip_gap_locks 被大量互联网业务采用。
 
 ---
 
@@ -231,41 +256,41 @@
 
 ### 6.1 看锁模式
 
-![代码 14](10-next-key-lock-figs/code-14.png)
+查询方式：performance_schema.data_locks 里按 `OBJECT_NAME = 't'` 过滤，看 ENGINE_TRANSACTION_ID、INDEX_NAME、LOCK_TYPE、LOCK_MODE、LOCK_DATA。
 
-`LOCK_MODE` 的常见值：
+LOCK_MODE 的常见值：
 
-| `LOCK_MODE` | 含义 |
+| LOCK_MODE | 含义 |
 |---|---|
-| `S` / `X` | next-key lock（RR 默认） |
-| `S,REC_NOT_GAP` / `X,REC_NOT_GAP` | 记录锁（唯一等值、RC） |
-| `S,GAP` / `X,GAP` | 间隙锁 |
-| `X,INSERT_INTENTION` | 插入意向锁 |
+| S / X | next-key lock（RR 默认） |
+| S,REC_NOT_GAP / X,REC_NOT_GAP | 记录锁（唯一等值、RC） |
+| S,GAP / X,GAP | 间隙锁 |
+| X,INSERT_INTENTION | 插入意向锁 |
 
-![代码 15](10-next-key-lock-figs/code-15.png)
+performance_schema.data_lock_waits 看谁等谁；SHOW ENGINE INNODB STATUS 的 LATEST DETECTED DEADLOCK 看最近一次死锁。
 
 ### 6.2 参数与开关
 
 | 参数 | 默认 | 作用 |
 |---|---|---|
-| `transaction_isolation` | REPEATABLE-READ | 决定是否锁间隙（`skip_gap_locks`） |
-| `innodb_lock_wait_timeout` | 50 | 等锁超时（M9） |
-| `innodb_deadlock_detect` | ON | 死锁检测（M9） |
-| `innodb_print_all_deadlocks` | OFF | 把每次死锁写入错误日志 |
-| `innodb_rollback_on_timeout` | OFF | 超时回滚整个事务还是当前语句 |
+| transaction_isolation | REPEATABLE-READ | 决定是否锁间隙（skip_gap_locks） |
+| innodb_lock_wait_timeout | 50 | 等锁超时（M9） |
+| innodb_deadlock_detect | ON | 死锁检测（M9） |
+| innodb_print_all_deadlocks | OFF | 把每次死锁写入错误日志 |
+| innodb_rollback_on_timeout | OFF | 超时回滚整个事务还是当前语句 |
 
-> 8.0 已移除 `innodb_locks_unsafe_for_binlog`（曾用于关闭 gap lock），现在用隔离级别控制。
+> 8.0 已移除 innodb_locks_unsafe_for_binlog（曾用于关闭 gap lock），现在用隔离级别控制。
 
 ### 6.3 常见坑
 
 | 坑 | 说明 |
 |---|---|
 | RC 下以为能防幻读 | RC 不锁间隙，当前读可能看到新插入的行 |
-| 唯一索引等值也以为锁了间隙 | 非 NULL 唯一等值只加 `REC_NOT_GAP` |
+| 唯一索引等值也以为锁了间隙 | 非 NULL 唯一等值只加 REC_NOT_GAP |
 | 唯一二级索引带 NULL 以为能优化 | 含 NULL 时不会退化成记录锁 |
 | 范围更新/删除锁住大片间隙 | 阻塞插入、容易死锁；考虑分批/索引范围 |
-| 死锁日志只看到最后一条 | 开 `innodb_print_all_deadlocks` |
-| 以为 next-key 锁一定锁 supremum | supremum 上是 `LOCK_GAP` 或 `LOCK_ORDINARY`，取决于路径 |
+| 死锁日志只看到最后一条 | 开 innodb_print_all_deadlocks |
+| 以为 next-key 锁一定锁 supremum | supremum 上是 LOCK_GAP 或 LOCK_ORDINARY，取决于路径 |
 
 ---
 
@@ -277,39 +302,39 @@
 > next-key lock 是记录锁 + 间隙锁，锁住记录和它前面的间隙，防止别的事务在间隙里插入，从而避免幻读。
 
 **良好**：
-> 1. 三种精确模式：`LOCK_ORDINARY`（next-key，默认）、`LOCK_GAP`（间隙锁）、`LOCK_REC_NOT_GAP`（记录锁）
-> 2. RR 下默认加 next-key；唯一索引等值查询退化成记录锁；等值查询向右遍历时最后一个不满足条件的记录加间隙锁
-> 3. 插入时加插入意向锁（`LOCK_X | LOCK_GAP | LOCK_INSERT_INTENTION`），它和间隙锁冲突 → 插入等待
-> 4. RC 下 `skip_gap_locks()` 为 true，不锁间隙，不防幻读
-> 5. 间隙锁之间互相兼容，但会阻塞插入，可能引起死锁
+> 1. 三种精确模式：LOCK_ORDINARY（next-key，默认）、LOCK_GAP（间隙锁）、LOCK_REC_NOT_GAP（记录锁）；
+> 2. RR 下默认加 next-key；唯一索引等值查询退化成记录锁；等值查询向右遍历时最后一个不满足条件的记录加间隙锁；
+> 3. 插入时加插入意向锁（LOCK_X &#124; LOCK_GAP &#124; LOCK_INSERT_INTENTION），它和间隙锁冲突 → 插入等待；
+> 4. RC 下 skip_gap_locks() 为 true，不锁间隙，不防幻读；
+> 5. 间隙锁之间互相兼容，但会阻塞插入，可能引起死锁。
 
 **优秀**：
 > 补充源码：
-> - `lock0lock.h`：`LOCK_ORDINARY=0`、`LOCK_GAP=512`、`LOCK_REC_NOT_GAP=1024`、`LOCK_INSERT_INTENTION=2048`
-> - `trx0trx.h`：`skip_gap_locks()` 对 READ_UNCOMMITTED/READ_COMMITTED 返回 true，对 RR/SERIALIZABLE 返回 false
-> - `row_search_mvcc`：`set_also_gap_locks = false` 当 `trx->skip_gap_locks()` 且是普通加锁读
-> - `unique_search`：`match_mode == ROW_SEL_EXACT && dict_index_is_unique(index) && dtuple_get_n_fields(search_tuple) == dict_index_get_n_unique(index) && (index->is_clustered() || !dtuple_contains_null(search_tuple))`
-> - `row_compare_row_to_range`：`unique_search && !rec_get_deleted_flag(rec, comp)` → `gap_can_intersect_range = false` → `LOCK_REC_NOT_GAP`
-> - `match_mode == ROW_SEL_EXACT` 且不匹配 → `sel_set_rec_lock(..., LOCK_GAP, ...)`
-> - `row_to_range_relation` 决策：`row_can_be_in_range && gap_can_intersect_range → LOCK_ORDINARY`；`row_can_be_in_range && !gap → LOCK_REC_NOT_GAP`；`!row && gap → LOCK_GAP`
-> - `lock_rec_insert_check_and_lock`：`type_mode = LOCK_X | LOCK_GAP | LOCK_INSERT_INTENTION`；`lock_rec_other_has_conflicting` 冲突 → `add_to_waitq`
-> - `row_ins_scan_sec_index_for_duplicate`：RR 下相等键 `LOCK_ORDINARY`、`is_next` 时 `LOCK_GAP`、supremum `LOCK_ORDINARY`；RC 下 `LOCK_REC_NOT_GAP`
+> - lock0lock.h：`LOCK_ORDINARY=0`、LOCK_GAP=512、LOCK_REC_NOT_GAP=1024、LOCK_INSERT_INTENTION=2048
+> - trx0trx.h：skip_gap_locks() 对 READ_UNCOMMITTED/READ_COMMITTED 返回 true，对 RR/SERIALIZABLE 返回 false
+> - row_search_mvcc：set_also_gap_locks = false 当 trx-&gt;skip_gap_locks() 且是普通加锁读
+> - unique_search：match_mode == ROW_SEL_EXACT &amp;&amp; dict_index_is_unique(index) &amp;&amp; dtuple_get_n_fields(search_tuple) == dict_index_get_n_unique(index) &amp;&amp; (index-&gt;is_clustered() &#124;&#124; !dtuple_contains_null(search_tuple))
+> - row_compare_row_to_range：unique_search &amp;&amp; !rec_get_deleted_flag(rec, comp) → gap_can_intersect_range = false → LOCK_REC_NOT_GAP
+> - match_mode == ROW_SEL_EXACT 且不匹配 → sel_set_rec_lock(..., LOCK_GAP, ...)
+> - row_to_range_relation 决策：row_can_be_in_range &amp;&amp; gap_can_intersect_range → LOCK_ORDINARY；row_can_be_in_range &amp;&amp; !gap → LOCK_REC_NOT_GAP；!row &amp;&amp; gap → LOCK_GAP
+> - lock_rec_insert_check_and_lock：type_mode = LOCK_X &#124; LOCK_GAP &#124; LOCK_INSERT_INTENTION；lock_rec_other_has_conflicting 冲突 → add_to_waitq
+> - row_ins_scan_sec_index_for_duplicate：RR 下相等键 LOCK_ORDINARY、is_next 时 LOCK_GAP、supremum LOCK_ORDINARY；RC 下 LOCK_REC_NOT_GAP
 
 ### 7.2 追问："为什么唯一索引等值查询只加记录锁"
 
-> 唯一索引等值最多命中一行，不存在"间隙里再多一行也满足条件"的情况，所以不需要锁间隙。源码里 `unique_search` 满足时 `row_compare_row_to_range` 直接返回 `gap_can_intersect_range = false` → `LOCK_REC_NOT_GAP`。但唯一二级索引含 NULL 时可能有多行 NULL，所以不满足 `!dtuple_contains_null` 时不会优化。
+> 唯一索引等值最多命中一行，不存在"间隙里再多一行也满足条件"的情况，所以不需要锁间隙。源码里 unique_search 满足时 row_compare_row_to_range 直接返回 gap_can_intersect_range = false → LOCK_REC_NOT_GAP。但唯一二级索引含 NULL 时可能有多行 NULL，所以不满足 !dtuple_contains_null 时不会优化。
 
 ### 7.3 追问："间隙锁之间会冲突吗"
 
-> 不会。`lock_compatibility_matrix` 里 S/X 与 S/X 都冲突，但 `has_to_wait` 有特殊规则：gap 锁（不带 `LOCK_INSERT_INTENTION`）不等待任何锁；记录锁不等待 gap 锁；gap 锁不等待 `LOCK_REC_NOT_GAP`。真正和 gap 锁冲突的是**插入意向锁**。所以两个事务可以同时持有同一个间隙的 gap 锁，但都无法插入。
+> 不会。lock_compatibility_matrix 里 S/X 与 S/X 都冲突，但 has_to_wait 有特殊规则：gap 锁（不带 LOCK_INSERT_INTENTION）不等待任何锁；记录锁不等待 gap 锁；gap 锁不等待 LOCK_REC_NOT_GAP。真正和 gap 锁冲突的是**插入意向锁**。所以两个事务可以同时持有同一个间隙的 gap 锁，但都无法插入。
 
 ### 7.4 追问："插入意向锁是什么，什么时候用"
 
-> 插入时在"后继记录"上放的 `LOCK_X | LOCK_GAP | LOCK_INSERT_INTENTION`。它表示"我要在这个间隙插入"；如果后继记录上有其他事务的 gap 锁，就等待（`add_to_waitq`）。它不和记录锁本身冲突——只和 gap 锁冲突。新记录插入后还会继承后继记录的 gap 锁（`inherit`）。
+> 插入时在"后继记录"上放的 LOCK_X &#124; LOCK_GAP &#124; LOCK_INSERT_INTENTION。它表示"我要在这个间隙插入"；如果后继记录上有其他事务的 gap 锁，就等待（add_to_waitq）。它不和记录锁本身冲突——只和 gap 锁冲突。新记录插入后还会继承后继记录的 gap 锁（inherit）。
 
 ### 7.5 追问："RR 和 RC 的加锁差异"
 
-> RR（默认）：`skip_gap_locks()` 为 false，普通加锁读/更新/删除用 next-key lock，防幻读；RC：`skip_gap_locks()` 为 true，`set_also_gap_locks = false`，只加记录锁（`LOCK_REC_NOT_GAP`），不锁间隙，允许幻读但并发更高、死锁更少。RC 下还有半一致性读（`allow_semi_consistent()`）。
+> RR（默认）：skip_gap_locks() 为 false，普通加锁读/更新/删除用 next-key lock，防幻读；RC：skip_gap_locks() 为 true，set_also_gap_locks = false，只加记录锁（LOCK_REC_NOT_GAP），不锁间隙，允许幻读但并发更高、死锁更少。RC 下还有半一致性读（allow_semi_consistent()）。
 
 ### 7.6 追问："next-key lock 会造成死锁吗"
 
@@ -321,13 +346,13 @@
 
 | 项 | 记住 |
 |---|---|
-| 三种精确模式 | `LOCK_ORDINARY=0`（next-key）、`LOCK_GAP=512`、`LOCK_REC_NOT_GAP=1024` |
-| 插入意向锁 | `LOCK_INSERT_INTENTION=2048`，`LOCK_X \| LOCK_GAP \| LOCK_INSERT_INTENTION` |
-| RR vs RC | `skip_gap_locks()`：RR=false（锁间隙）、RC=true（不锁） |
-| 唯一等值 | `unique_search` 4 条件 → `LOCK_REC_NOT_GAP`；含 NULL 不优化 |
-| 等值不匹配 | `match_mode == ROW_SEL_EXACT` 且不匹配 → `LOCK_GAP` |
-| 正常匹配 | `LOCK_ORDINARY`；再按 `row_to_range_relation` 决定是否退化 |
-| 插入等待 | `lock_rec_insert_check_and_lock` → `lock_rec_other_has_conflicting` → `add_to_waitq` |
+| 三种精确模式 | LOCK_ORDINARY=0（next-key）、LOCK_GAP=512、LOCK_REC_NOT_GAP=1024 |
+| 插入意向锁 | LOCK_INSERT_INTENTION=2048，LOCK_X \&#124; LOCK_GAP \&#124; LOCK_INSERT_INTENTION |
+| RR vs RC | skip_gap_locks()：RR=false（锁间隙）、RC=true（不锁） |
+| 唯一等值 | unique_search 4 条件 → LOCK_REC_NOT_GAP；含 NULL 不优化 |
+| 等值不匹配 | match_mode == ROW_SEL_EXACT 且不匹配 → LOCK_GAP |
+| 正常匹配 | LOCK_ORDINARY；再按 row_to_range_relation 决定是否退化 |
+| 插入等待 | lock_rec_insert_check_and_lock → lock_rec_other_has_conflicting → add_to_waitq |
 
 **一句话：MVCC 管快照读不幻读，next-key lock 管当前读不幻读；RC 不锁间隙，RR 锁间隙。**
 
@@ -335,4 +360,4 @@
 
 ---
 
-*本文源码引用自 MySQL 8.0.40（tag `mysql-8.0.40`）的 `lock0lock.h`、`lock0priv.h`、`lock0types.h`、`trx0trx.h`、`lock/lock0lock.cc`、`row/row0sel.cc`、`row/row0ins.cc`、`btr/btr0cur.cc`、`handler/ha_innodb.cc`。函数名以该版本为准。*
+*本文源码引用自 MySQL 8.0.40（tag mysql-8.0.40）的 lock0lock.h、lock0priv.h、lock0types.h、trx0trx.h、`lock/lock0lock.cc`、row/row0sel.cc、row/row0ins.cc、btr/btr0cur.cc、handler/ha_innodb.cc。函数名以该版本为准。*

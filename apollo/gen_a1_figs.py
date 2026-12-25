@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, footer_box, header,  # noqa: E402
+                        render, rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "01-配置模型与发布快照-figs"
@@ -57,7 +57,56 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一次配置变更的端到端链路", "编辑 → 发布快照 → 读取选版 → 304/200",
+                  ["写侧只认 Release 快照，读侧按坐标降级并合并",
+                   "未发布不可见；合并低 index 覆盖高 index"])
+    y = section(b, y, "① 写侧：草稿到不可变快照", APOLLO)
+    y = step(b, y, "Item 保存", "校验 key≤128、value≤20000；注释行可存", APOLLO)
+    y = step(b, y, "Commit 提交", "ChangeSets 记新增/修改/删除与旧值，仍不可见", APOLLO)
+    y = step(b, y, "checkLock + 读 Items", "同人非紧急发布被拒；空 key 跳过，保持顺序", APOLLO)
+    y = step(b, y, "Release 快照", "releaseKey + 全量 JSON 落库；解锁并记历史", APOLLO)
+    y = section(b, y, "② 读侧：定位、选版与判等", TEAL)
+    y = step(b, y, "GET /configs", "去 .properties 后缀，按公共名/大小写归一", TEAL)
+    y = step(b, y, "loadConfig 降级", "指定 Cluster → dataCenter → default", TEAL)
+    y = step(b, y, "findRelease 选版", "灰度规则命中且 Release 活跃则优先，否则主干", TEAL)
+    y = step(b, y, "304 或 200", "多 releaseKey 用 + 拼接；相等 304，否则合并", TEAL,
+             arrow_next=False)
+    y = card(b, y, [
+        "不变量 1：客户端版本只由 releaseKey 判等",
+        "不变量 2：releases 逆序 putAll，本应用先、公共后",
+        "不变量 3：任何一步读不到 Release 才回退下一层",
+    ], color=BLUE)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 读取决策树与失败边界", "为什么读到这份值：降级、合并、404",
+                  ["每次 findRelease 先灰度规则，再最新活跃 Release",
+                   "本应用 Release 在低 index，覆盖公共 owner 同名 key"])
+    y = section(b, y, "① 逐级查找与合并", PURPLE)
+    y = rows_card(b, y, [
+        ("① 指定 Cluster", "非 default 先查；有活跃 Release 即返回"),
+        ("② dataCenter 降级", "非空且≠cluster 时再查一层；无则继续"),
+        ("③ default 兜底", "仍无则看公共；主干版本从这里兜底"),
+        ("④ 灰度优先", "规则 ACTIVE+匹配+Release 活跃；否则主干"),
+        ("⑤ 公共 Namespace", "不属于本 app 时追加 owner 的 Release"),
+        ("⑥ 合并覆盖", "releases 逆序 putAll：低 index 覆盖高 index"),
+        ("⑦ releaseKey 判等", "多段用 + 连接；与请求相等返回 304"),
+        ("⑧ 空结果", "releases 为空返回 404 并记 NotFound"),
+    ], color=PURPLE)
+    y = section(b, y, "② 入口归一与部署边界", TEAL)
+    y = footer_box(b, y, [
+        "入口先去 .properties 后缀，再按公共名/大小写归一",
+        "公共名带 orgId. 前缀且全局唯一；发布一次全局生效",
+        "环境在 Portal/部署层：各环境独立服务与 DB",
+    ])
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/apollo-a1-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-domain-release.png", FIG_DIR / "web" / "fig1-domain-release.jpg")
+    for name, fn in [("fig1-domain-release", fig1), ("fig2-publish-read-flow", fig2),
+                     ("fig3-read-decision", fig3)]:
+        svg_path = Path(f"/tmp/apollo-a1-mobile-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

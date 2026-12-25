@@ -53,7 +53,7 @@ d.text((132, 210), "Kafka 源码", font=F(52), fill=TEXT)
 d.text((132, 296), "10 篇索引", font=F(52), fill=ACCENT)
 
 d.text((132, 410), "从日志到调优 · 索引汇总", font=F(24), fill=SUB)
-d.text((132, 460), "10 篇 · 约 2.8 万字 · Kafka 3.7.0", font=F(20), fill=MUTED)
+d.text((132, 460), "10 篇 · 约 4.77 万字 · Kafka 3.7.0", font=F(20), fill=MUTED)
 d.text((132, 646), "kafka 3.7.0   ·   index   ·   10/10 complete", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("kafka 3.7.0   ·   index   ·   10/10 complete", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

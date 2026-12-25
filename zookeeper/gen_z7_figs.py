@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, RED, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, RED, TEAL, card, footer_box, header,  # noqa: E402
+                        render, rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "07-ZK运维-脑裂容量连接数-figs"
@@ -69,7 +69,66 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · 连接、请求与磁盘的端到端", "一次请求，可能在哪一层被挡住",
+                  ["输入：客户端连接 + 请求；输出：提交并落盘",
+                   "每层都有默认上限与对应的失败信号"])
+
+    y = section(b, y, "① 主链路", color=GREEN)
+    y = step(b, y, "1. TCP 建连", "maxClientCnxns=60/IP；maxCnxns=0 不限", GREEN)
+    y = step(b, y, "2. 会话协商", "timeout 夹到 [2t,20t]，默认 6s–60s", GREEN)
+    y = step(b, y, "3. 请求进入", "globalOutstandingLimit=1000 触发节流", AMBER)
+    y = step(b, y, "4. 大请求/读放大", "largeRequestThreshold=-1 关；multiRead 限额", AMBER)
+    y = step(b, y, "5. 写事务落盘", "SyncRequestProcessor append+fsync", TEAL)
+    y = step(b, y, "6. 快照/日志轮转", "snapCount/大小阈值 → roll + snapshot", TEAL)
+    y = step(b, y, "7. 磁盘清理", "autopurge 默认关；至少留 3 份", PURPLE, arrow_next=False)
+
+    y = section(b, y, "② 各层失败信号", color=GREEN)
+    y = card(b, y, ["同 IP 第 61 条：Too many connections from",
+                    "outstanding 超限：请求被 throttled",
+                    "盘慢/满：无法写 txn log → 不可写",
+                    "堆/GC 压力：长停顿 → 会话过期/选主",
+                    "jute.maxbuffer 两端不一致：Len error"], color=RED)
+    y = footer_box(b, y, ["默认值只是起点：按出口 IP、GC、磁盘与 SLA 实测调。"], color=TEAL)
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · 故障边界与决策", "出问题时，先分清是哪一层",
+                  ["脑裂分两层：服务端多数派与应用层会话",
+                   "容量/连接各有硬边界，先定位再调参"])
+
+    y = section(b, y, "① 一致性边界", color=GREEN)
+    y = rows_card(b, y, [
+        ("分区少数派", "无 quorum，不能选主/提交写"),
+        ("forceSync=no", "宕机可能丢已 ACK 写"),
+        ("GC 停顿", "会话过期，旧 leader 可能双写"),
+        ("应用层防线", "监听 Expired/Disconnected + fencing"),
+    ], color=BLUE)
+
+    y = section(b, y, "② 容量/连接边界", color=GREEN)
+    y = rows_card(b, y, [
+        ("znode 超限", ">1MB / jute.maxbuffer 不一致"),
+        ("堆压力", "DataTree+连接+大请求 → GC/OOM"),
+        ("磁盘", "快照/日志未清理 → 写失败"),
+        ("连接", "60/IP；NAT 后全员共享配额"),
+        ("暴露面", "4lw 白名单 + AdminServer 8080"),
+    ], color=AMBER)
+    y = footer_box(b, y, ["排查顺序：srvr → 日志 → GC/df → heap；先定位再调参。"], color=TEAL)
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/zk-z7-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-zk-ops.png", FIG_DIR / "web" / "fig1-zk-ops.jpg")
+
+    svg_path2 = Path("/tmp/zk-z7-mobile-fig2.svg")
+    svg_path2.write_text(fig2(), encoding="utf-8")
+    render(svg_path2, FIG_DIR / "fig2-request-path.png",
+           FIG_DIR / "web" / "fig2-request-path.jpg")
+
+    svg_path3 = Path("/tmp/zk-z7-mobile-fig3.svg")
+    svg_path3.write_text(fig3(), encoding="utf-8")
+    render(svg_path3, FIG_DIR / "fig3-failure-boundary.png",
+           FIG_DIR / "web" / "fig3-failure-boundary.jpg")

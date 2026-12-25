@@ -53,7 +53,7 @@ d.text((132, 210), "ZooKeeper 源码", font=F(40), fill=TEXT)
 d.text((132, 296), "7 篇索引", font=F(46), fill=ACCENT)
 
 d.text((132, 410), "从 CAP 到运维：脑裂、容量与连接数", font=F(20), fill=SUB)
-d.text((132, 460), "7 篇 · 约 2.5 万字 · ZooKeeper 3.9.7", font=F(17), fill=MUTED)
+d.text((132, 460), "7 篇 · 约 3.27 万字 · ZooKeeper 3.9.7", font=F(17), fill=MUTED)
 d.text((132, 646), "zookeeper 3.9.7  ·  7/7 complete", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("zookeeper 3.9.7  ·  7/7 complete", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

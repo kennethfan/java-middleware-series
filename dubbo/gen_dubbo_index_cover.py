@@ -53,7 +53,7 @@ d.text((132, 210), "Dubbo 源码", font=F(44), fill=TEXT)
 d.text((132, 296), "10 篇索引", font=F(42), fill=ACCENT)
 
 d.text((132, 410), "从调用链到集群、协议、序列化与治理", font=F(20), fill=SUB)
-d.text((132, 460), "10 篇 · 约 5.68 万字 · Dubbo 3.3.8", font=F(18), fill=MUTED)
+d.text((132, 460), "10 篇 · 约 6.92 万字 · Dubbo 3.3.8", font=F(18), fill=MUTED)
 d.text((132, 646), "dubbo 3.3.8  ·  10/10 complete  ·  index", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("dubbo 3.3.8  ·  10/10 complete  ·  index", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

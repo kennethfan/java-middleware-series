@@ -53,7 +53,7 @@ d.text((132, 210), "MyBatis 源码", font=F(44), fill=TEXT)
 d.text((132, 296), "6 篇索引", font=F(42), fill=ACCENT)
 
 d.text((132, 410), "从 JDK 代理到 SqlSession、映射、缓存、插件与动态 SQL", font=F(20), fill=SUB)
-d.text((132, 460), "6 篇 · 约 3.50 万字 · MyBatis 3.5.20", font=F(18), fill=MUTED)
+d.text((132, 460), "6 篇 · 约 3.97 万字 · MyBatis 3.5.20", font=F(18), fill=MUTED)
 d.text((132, 646), "mybatis 3.5.20  ·  6/6 complete  ·  index", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("mybatis 3.5.20  ·  6/6 complete  ·  index", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

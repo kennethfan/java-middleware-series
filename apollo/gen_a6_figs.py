@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+                        rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "06-高可用与多机房部署-figs"
@@ -64,7 +64,59 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 启动、发现与故障切换端到端流程",
+                  "注册 → 发现 → 长轮询 → 故障切换",
+                  ["Config 内嵌 Eureka+Meta；Admin 注册同一 Eureka",
+                   "客户端不连 Admin；每环境独立 ConfigDB"])
+    y = section(b, y, "① 启动与注册", APOLLO)
+    y = step(b, y, "初始化 DB", "PortalDB/ConfigDB 执行 SQL；改种子与 eureka URL", APOLLO)
+    y = step(b, y, "启动 Config Service", "8080 内嵌 Eureka+Meta；yml 暂不注册", APOLLO)
+    y = step(b, y, "ApplicationReady", "ApolloEurekaClientConfig 翻转注册并 refresh", APOLLO)
+    y = step(b, y, "启动 Admin", "8090 直接注册到同一 eureka.service.url", APOLLO)
+    y = step(b, y, "启动 Portal", "8070 连 PortalDB；读 meta.servers / 环境变量", APOLLO)
+    y = section(b, y, "② 发现与故障切换", TEAL)
+    y = step(b, y, "Portal 选 Meta", "多地址随机 ping /services/config，60s 刷新", TEAL)
+    y = step(b, y, "Portal 拉 Admin", "每环境 /services/admin 3 次；5min 正常/10s 失败", TEAL)
+    y = step(b, y, "Portal 调用 Admin", "随机顺序；GET 超时重试，写仅连接失败重试", TEAL)
+    y = step(b, y, "客户端发现 Config", "ConfigServiceLocator 5min 刷新；QPS 1；随机 LB", TEAL)
+    y = step(b, y, "长轮询与切换", "90s 读/60s 服务端；304 50% 换；失败退避 1→120s", TEAL)
+    y = step(b, y, "兜底", "Config 全挂读 A3 本地缓存；Admin 挂不影响已发布推送", TEAL,
+             arrow_next=False)
+    y = card(b, y, [
+        "会话共享走 PortalDB；切 none 才需 sticky",
+        "Admin 访问控制开启后 tokens 空仍放行；需两侧配齐",
+    ], color=BLUE)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 高可用边界与影响决策", "谁挂了影响什么：降级、默认值与安全",
+                  ["Config/Admin/Portal 故障域不同；客户端只访问 Meta/Config",
+                   "双机房共享 DB；无内建跨 ConfigDB 复制"])
+    y = section(b, y, "① 故障影响与降级", PURPLE)
+    y = rows_card(b, y, [
+        ("Config Service 全挂", "客户端本地缓存/classpath 兜底；新发布不达"),
+        ("ConfigDB 主库故障", "扫描/写入失败；/health 查 App 失败→DOWN"),
+        ("Admin Service 挂", "只影响 Portal 写操作；已发布推送不受影响"),
+        ("Portal 挂", "管理面/OpenAPI 不可用；客户端不受影响"),
+        ("Eureka/Meta 挂", "已启动客户端用缓存实例；新客户端发现失败"),
+        ("同城双机房", "共享 ConfigDB/PortalDB；DB HA 外部负责"),
+    ], color=PURPLE)
+    y = section(b, y, "② 默认值与安全边界", AMBER)
+    y = rows_card(b, y, [
+        ("异地独立 DB", "拆独立环境+外部同步/发布；无内建多活"),
+        ("Admin 访问控制", "默认 false；开启但 tokens 空 check 返回 true"),
+        ("Config 缓存/增量", "默认 false；开启每实例增内存，失效靠扫描"),
+        ("长轮询与 LB", "服务端 60s（≤90s）；客户端 90s；LB 须 >60s"),
+        ("种子与端口", "superAdmin=apollo；salt=someSalt；8080/8090/8070"),
+    ], color=AMBER)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/apollo-a6-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-ha-multi-dc.png", FIG_DIR / "web" / "fig1-ha-multi-dc.jpg")
+    for name, fn in [("fig1-ha-multi-dc", fig1), ("fig2-startup-discovery", fig2),
+                     ("fig3-ha-boundaries", fig3)]:
+        svg_path = Path(f"/tmp/apollo-a6-mobile-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, footer_box, header,  # noqa: E402
+                        render, rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "03-客户端缓存与容灾-figs"
@@ -58,7 +58,60 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 启动到运行：一次读到配置的完整路径",
+                  "装配 → 首次同步 → 降级 → 生效",
+                  ["默认 LocalFile(Remote)；启动上游失败才读盘",
+                   "运行期失败保留旧内存值，不切盘不清空"])
+    y = section(b, y, "① 装配与首次加载", APOLLO)
+    y = step(b, y, "ConfigService.getConfig", "DefaultConfigManager 查表+双检锁；选工厂", APOLLO)
+    y = step(b, y, "装配仓库链", "默认 LocalFile(Remote)；LOCAL 仅本地；关缓存仅 Remote", APOLLO)
+    y = step(b, y, "DefaultConfig 构造", "先加载 classpath META-INF/config 资源", APOLLO)
+    y = step(b, y, "initialize + sync", "LocalFile 先问 Remote；首次同步拉 /configs", APOLLO)
+    y = step(b, y, "上游成功", "写 cache 文件；SourceType=REMOTE；首次也落盘", APOLLO)
+    y = step(b, y, "上游失败", "读本地 cache→LOCAL；无盘/坏盘→NONE 抛错", APOLLO)
+    y = step(b, y, "catch + finally", "吞掉异常只记日志；仍注册变更监听", APOLLO)
+    y = section(b, y, "② 读取与运行期", TEAL)
+    y = step(b, y, "getProperty", "系统属性→仓库→环境变量→classpath→默认值", TEAL)
+    y = step(b, y, "运行期远端失败", "trySync 保留旧值；SourceType 仍 REMOTE", TEAL)
+    y = step(b, y, "恢复/200 新对象", "值不同才写盘；按生效值计算并发事件", TEAL, arrow_next=False)
+    y = card(b, y, [
+        "不变量 1：启动上游失败才读本地 cache 文件",
+        "不变量 2：运行期失败不切盘、不清空内存旧值",
+        "不变量 3：事件只对 getProperty 生效值差异发",
+    ], color=BLUE)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 降级链与 SourceType 状态边界",
+                  "失败时走哪条路：磁盘、兜底还是 NONE",
+                  ["启动阶段失败才读盘；运行期失败保留旧值",
+                   "读取优先级：-D > Apollo > env > classpath > default"])
+    y = section(b, y, "① 仓库装配与启动降级", PURPLE)
+    y = rows_card(b, y, [
+        ("K8s 缓存开", "走 K8sConfigMap 仓库（再包本地）"),
+        ("文件缓存开", "LocalFile(Remote)；Env.LOCAL 只 LocalFile"),
+        ("两者都关", "只用 RemoteConfigRepository；无本地兜底"),
+        ("启动上游成功", "写盘 + SourceType=REMOTE；首次也落盘"),
+        ("上游失败·有盘", "读 cache → LOCAL；重启可用旧值"),
+        ("上游失败·无盘", "NONE 抛错被 initialize 吞；仍注册 listener"),
+        ("运行中失败", "trySync 吞异常保留旧值；不读盘不清空"),
+        ("运行中恢复", "200 新对象→值不同写盘→fire 变更事件"),
+        ("写盘失败/坏盘", "persist 仅 warn；坏文件下次启动走 NONE"),
+    ], color=PURPLE)
+    y = section(b, y, "② 文件路径与格式边界", TEAL)
+    y = footer_box(b, y, [
+        "cache：<appId>+<cluster>+<namespace>.properties 明文",
+        "目录：apollo.cache-dir 或 /opt/data/<appId>/config-cache",
+        "不可写回退 classpath /config-cache；无原子写/加密",
+    ])
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/apollo-a3-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-client-cache.png", FIG_DIR / "web" / "fig1-client-cache.jpg")
+    for name, fn in [("fig1-client-cache", fig1), ("fig2-read-path", fig2),
+                     ("fig3-degrade-states", fig3)]:
+        svg_path = Path(f"/tmp/apollo-a3-mobile-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

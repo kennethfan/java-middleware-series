@@ -53,7 +53,7 @@ d.text((132, 210), "Nacos 源码", font=F(44), fill=TEXT)
 d.text((132, 296), "8 篇索引", font=F(42), fill=ACCENT)
 
 d.text((132, 410), "从三层模型到容量、灰度与迁移", font=F(20), fill=SUB)
-d.text((132, 460), "8 篇 · 约 4.24 万字 · Nacos 2.5.5", font=F(18), fill=MUTED)
+d.text((132, 460), "8 篇 · 约 4.98 万字 · Nacos 2.5.5", font=F(18), fill=MUTED)
 d.text((132, 646), "nacos 2.5.5  ·  8/8 complete  ·  index", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("nacos 2.5.5  ·  8/8 complete  ·  index", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

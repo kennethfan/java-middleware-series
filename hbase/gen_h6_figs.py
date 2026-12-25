@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, footer_box, header,  # noqa: E402
+                        render, rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "06-MVCC与并发读写-figs"
@@ -79,7 +79,85 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 读点与版本可见性", "三种读点：可见性与清理",
+                  ["writePoint 是最大分配号；readPoint 是连续完成水位",
+                   "readPt 是 Scanner 冻结水位；smallestReadPoint 是清理保护线"])
+    y = section(b, y, "① 写队列与 readPoint", ORANGE)
+    y = card(b, y, [
+        "writeQueue 按 writeNumber 顺序保存 WriteEntry",
+        "begin：writePoint++，入队，并可顺带分配 WAL 槽位",
+        "complete：从队头连续 completed 前缀推进 readPoint",
+        "队头未完成：后面的写即使 complete 也推不动",
+        "completeAndWait：自己仍不可见则 waitForRead",
+        "advanceTo：仅 readPoint == writePoint 时可推进",
+    ], color=BLUE)
+
+    y = section(b, y, "② 三种读点", ORANGE)
+    y = rows_card(b, y, [
+        ("readPoint", "MVCC 的连续完成水位；默认 Get/新 Scan 取它"),
+        ("readPt", "某 Scanner 创建时冻结；过滤 seqId > readPt 的 Cell"),
+        ("smallestReadPoint", "min(readPoint, 所有开放 Scanner 的 readPt)"),
+    ], color=TEAL)
+
+    y = section(b, y, "③ 读过滤与清理边界", ORANGE)
+    y = card(b, y, [
+        "读：HFile / MemStore scanner 都跳过 seqId > readPt",
+        "默认 READ_COMMITTED；UNCOMMITTED=Long.MAX",
+        "delta upsert：只删 ≤ smallestReadPoint 的旧 Put",
+        "Compactor：按 smallestReadPoint 决定保留/清理版本",
+        "长 Scan 钉住旧 readPt → 旧版本无法清理",
+        "advanceTo 遇在途写 → Already used this mvcc",
+    ], color=AMBER)
+    y = footer_box(b, y, ["不变量：任何清理只能删除所有开放 Scanner 都看不见的版本。"], color=TEAL)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 一次 Put 从 begin 到 Get 可见", "写编号盖章、完成推进、读按水位过滤",
+                  ["输入：一次写事务的 WriteEntry；输出：后续新读可见",
+                   "同一条编号贯穿 WAL、MemStore 与 Scanner 过滤"])
+    y = section(b, y, "① 写路径", ORANGE)
+    y = step(b, y, "begin", "writePoint++；WriteEntry 入 writeQueue", ORANGE)
+    y = step(b, y, "WAL 盖章", "stampRegionSequenceId：Cell/WALKey seqId = writeNumber", ORANGE)
+    y = step(b, y, "写 MemStore", "写进 active segment；此时尚未 complete", ORANGE)
+    y = step(b, y, "complete", "标记 completed；按队头连续前缀推进 readPoint", ORANGE)
+    y = step(b, y, "completeAndWait", "若自身仍不可见，waitForRead 等前面写完成", ORANGE, arrow_next=False)
+
+    y = section(b, y, "② 读路径", ORANGE)
+    y = step(b, y, "新 Get / Scan", "RegionScannerImpl 取 readPt = getReadPoint()", ORANGE)
+    y = step(b, y, "过滤", "StoreFileScanner/MemStore 跳过 seqId > readPt", ORANGE)
+    y = step(b, y, "结果", "旧 readPt 看不到新写；新 readPt 能看到", ORANGE, arrow_next=False)
+
+    y = section(b, y, "③ 可见性对照", TEAL)
+    y = rows_card(b, y, [
+        ("写完成前 Get", "readPt < writeNumber；返回旧值"),
+        ("写完成后 Get", "readPt ≥ writeNumber；返回新值"),
+        ("早先打开的 Scan", "readPt 冻结；仍看旧值"),
+        ("长 Scan 未关", "smallestReadPoint 被拉低；旧版本保留"),
+    ], color=TEAL)
+
+    y = section(b, y, "④ 失败与边界", ORANGE)
+    y = card(b, y, [
+        "写异常：finally 中 mvcc.complete(writeEntry)",
+        "不做 completeAndWait，避免再等待；队列不永久卡住",
+        "marker：complete 即可，客户端不读 marker",
+        "advanceTo：要求 readPoint == writePoint，否则抛错",
+        "READ_UNCOMMITTED：readPt=Long.MAX_VALUE，脏读",
+    ], color=AMBER)
+    y = footer_box(b, y, ["不变量：写编号先盖章，完成按队列推进；读只按自己的水位过滤。"], color=TEAL)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/hbase-h6-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-mvcc-visibility.png", FIG_DIR / "web" / "fig1-mvcc-visibility.jpg")
+
+    svg_path2 = Path("/tmp/hbase-h6-mobile-fig2.svg")
+    svg_path2.write_text(fig2(), encoding="utf-8")
+    render(svg_path2, FIG_DIR / "fig2-readpoints-boundaries.png", FIG_DIR / "web" / "fig2-readpoints-boundaries.jpg")
+
+    svg_path3 = Path("/tmp/hbase-h6-mobile-fig3.svg")
+    svg_path3.write_text(fig3(), encoding="utf-8")
+    render(svg_path3, FIG_DIR / "fig3-put-to-get-visibility.png", FIG_DIR / "web" / "fig3-put-to-get-visibility.jpg")

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, INK, M, PURPLE, RED, SUB, TEAL, W, card, header,  # noqa: E402
+from mobile_fig import (AMBER, BLUE, INK, M, PURPLE, RED, SUB, TEAL, W, card, footer_box, header,  # noqa: E402
                         rect, render, rows_card, section, step, svg, txt)
 
 BASE = Path(__file__).resolve().parent
@@ -89,7 +89,57 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一条加锁 SQL 的端到端路径", "从表意向锁到行锁，再到等待队列",
+                  ["输入：FOR UPDATE / FOR SHARE / DML", "输出：拿到锁 / 等待或超时"])
+
+    y = section(b, y, "① 先拿表级意向锁")
+    y = step(b, y, "lock_table", "FOR UPDATE → IX；FOR SHARE → IS", BLUE)
+    y = step(b, y, "兼容矩阵比较", "和表上已有表锁/意向锁比一次", BLUE,
+             arrow_next=False)
+
+    y = section(b, y, "② 再拿行锁")
+    y = step(b, y, "lock_clust_rec / sec_rec", "聚簇记录 / 二级索引记录", TEAL)
+    y = step(b, y, "lock_rec_lock_fast", "位图上直接加位（常见路径）", TEAL)
+    y = step(b, y, "lock_rec_lock_slow", "冲突时检查兼容、入队、拆分", TEAL,
+             arrow_next=False)
+
+    y = section(b, y, "③ 冲突与等待")
+    y = step(b, y, "lock_wait_suspend_thread", "挂起线程，等唤醒或超时", RED)
+
+    y = footer_box(b, y, ["快照读 LOCK_NONE 不加锁；隐式锁见下一张图",
+                          "等待请求带 LOCK_WAIT 进入锁队列"])
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · 隐式锁转显式与等待边界", "插入先省锁对象，冲突才建显式锁",
+                  ["输入：新记录 DB_TRX_ID 指向活跃事务", "输出：转显式 / 等待 / 超时 / 回滚"])
+
+    y = section(b, y, "① 插入：只有隐式锁")
+    y = step(b, y, "新记录只写 DB_TRX_ID", "不建 lock_t；由活跃事务隐式保护", AMBER)
+    y = step(b, y, "别人要锁这条记录", "读 DB_TRX_ID，判断事务是否活跃", AMBER,
+             arrow_next=False)
+
+    y = section(b, y, "② 转换与检查")
+    y = step(b, y, "lock_rec_convert_impl_to_expl", "补 LOCK_REC | X | REC_NOT_GAP", TEAL)
+    y = step(b, y, "locksys::has_to_wait", "模式与 gap 规则比较", TEAL,
+             arrow_next=False)
+
+    y = section(b, y, "③ 冲突出口")
+    y = card(b, y, ["兼容 → 加锁成功",
+                    "不兼容 → 入等待队列（LOCK_WAIT）",
+                    "超时（默认 50s）→ Lock wait timeout",
+                    "死锁检测（默认 ON）→ 选 victim 回滚"], color=RED)
+
+    y = footer_box(b, y, ["死锁检测后台每秒一次；victim 醒来 DB_DEADLOCK",
+                          "被锁的事务提交/回滚后释放锁，唤醒等待者"])
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/m9-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-locks.png", FIG_DIR / "web" / "fig1-locks.jpg")
+    for name, fn in (("fig1-locks", fig1), ("fig2-lock-flow", fig2),
+                     ("fig3-impl-wait", fig3)):
+        svg_path = Path(f"/tmp/m9-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

@@ -73,7 +73,7 @@ def inline(text: str) -> str:
             f'border-bottom:1px solid #bfdbfe;">{m.group(1)}</a>')
         return f"\x00{len(stash)-1}\x00"
 
-    text = re.sub(r"https?://[^\s<>()（）\[\]]+", keep_url, text)
+    text = re.sub(r"(https?://[^\s<>()（）\[\]]+)", keep_url, text)
 
     # 粗体
     text = re.sub(r"\*\*(.+?)\*\*",

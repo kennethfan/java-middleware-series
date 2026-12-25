@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, RED, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, RED, TEAL, card, footer_box, header,  # noqa: E402
+                        render, rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "04-Zab协议与崩溃恢复-figs"
@@ -72,7 +72,72 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · 崩溃恢复端到端", "换主之后，怎样对齐同一前缀",
+                  ["输入：leader 崩溃或失联",
+                   "输出：集群恢复广播；恢复期不接新写"])
+
+    y = section(b, y, "① 恢复主链路", color=GREEN)
+    y = step(b, y, "1. 选举", "多数派选出 zxid 最大的候选（Z5）", GREEN)
+    y = step(b, y, "2. 新主恢复本地", "loadData：快照 + txn log 回放", GREEN)
+    y = step(b, y, "3. epoch 握手", "FOLLOWERINFO → LEADERINFO → ACKEPOCH", AMBER)
+    y = step(b, y, "4. 选择同步方式", "比较 peerLastZxid 与 committedLog", AMBER)
+    y = step(b, y, "5. 同步日志/快照", "DIFF / TRUNC / SNAP", AMBER)
+    y = step(b, y, "6. NEWLEADER 确认", "follower 落盘后 ACK，leader 等 quorum", TEAL)
+    y = step(b, y, "7. 开放服务", "startZkServer → UPTODATE → 广播", TEAL, arrow_next=False)
+
+    y = section(b, y, "② 分支与边界", color=GREEN)
+    y = card(b, y, ["已提交不丢：多数派相交 + 选 zxid 最大",
+                    "follower 多出的尾巴：TRUNC 截断",
+                    "leader 多出的旧尾巴：随同步成为历史",
+                    "超时 initLimit×tickTime：shutdown 或重选",
+                    "observer 不参与 ACK、不投票"], color=RED)
+    y = footer_box(b, y, ["直到 NEWLEADER 凑够 quorum，leader 才启动服务并接受新写。"], color=TEAL)
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · 写入状态与崩溃边界", "什么时候算已提交，崩在哪儿会怎样",
+                  ["事务先在多数派落盘，再由 COMMIT 通知应用",
+                   "崩溃点决定它被保留、补齐还是截断"])
+
+    y = section(b, y, "① 事务状态迁移", color=GREEN)
+    y = rows_card(b, y, [
+        ("PROPOSED", "leader 发 PROPOSAL；follower 入 pendingTxns"),
+        ("DURABLE", "follower fsync 后回 ACK；多数派持久化"),
+        ("COMMITTED", "leader 满足 quorum 与顺序，发 COMMIT"),
+        ("APPLIED", "各节点按序交 CommitProcessor 应用"),
+    ], color=BLUE)
+
+    y = section(b, y, "② 崩溃点与恢复结果", color=GREEN)
+    y = rows_card(b, y, [
+        ("未达 quorum", "新主无则丢弃；有则随同步成为历史"),
+        ("达 quorum、未 COMMIT", "新主必含；经 DIFF/SNAP 补齐"),
+        ("已发 COMMIT", "新主含；未应用者补齐"),
+        ("follower 多尾巴", "peerLastZxid 超出 → TRUNC"),
+        ("太旧/日志断档", "SNAP 重建 DataTree"),
+    ], color=AMBER)
+
+    y = section(b, y, "③ 判定依据", color=GREEN)
+    y = card(b, y, ["提交条件：前序 zxid 已提交 + hasAllQuorums",
+                    "quorum：voting members 过半，observer 不计",
+                    "COMMIT 只带 zxid，follower 必须已有 pendingTxn",
+                    "不匹配队首 → UNMATCHED_TXN_COMMIT 退出"], color=PURPLE)
+    y = footer_box(b, y, ["已提交不丢：多数派持久化 + 选 zxid 最大 + 恢复同步。"], color=TEAL)
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/zk-z4-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-zab-flow.png", FIG_DIR / "web" / "fig1-zab-flow.jpg")
+
+    svg_path2 = Path("/tmp/zk-z4-mobile-fig2.svg")
+    svg_path2.write_text(fig2(), encoding="utf-8")
+    render(svg_path2, FIG_DIR / "fig2-recovery-flow.png",
+           FIG_DIR / "web" / "fig2-recovery-flow.jpg")
+
+    svg_path3 = Path("/tmp/zk-z4-mobile-fig3.svg")
+    svg_path3.write_text(fig3(), encoding="utf-8")
+    render(svg_path3, FIG_DIR / "fig3-crash-boundary.png",
+           FIG_DIR / "web" / "fig3-crash-boundary.jpg")

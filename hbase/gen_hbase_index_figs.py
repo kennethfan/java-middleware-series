@@ -31,7 +31,7 @@ def fig1():
     return knowledge_map(
         "HBase 子系列 8 篇",
         ["骨架/写/读 → 合并/恢复 → MVCC/RowKey/运维",
-         "HBase 2.6.7 · 核心 5 + 扩展 3 · 约 4.1 万字"],
+         "HBase 2.6.7 · 核心 5 + 扩展 3 · 约 4.93 万字"],
         groups,
         ["源码版本：Apache HBase 2.6.7（rel/2.6.7）",
          "核心 5 篇 + 扩展 3 篇 · 按 ① → ⑧ 或主题跳读"],

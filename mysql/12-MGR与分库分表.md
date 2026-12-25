@@ -6,9 +6,9 @@
 >
 > 「Java 常用中间件源码深挖」之 MySQL 子系列第十二篇（扩展篇，最后一篇）。M11 讲了主从复制，这一篇讲**基于共识的组复制（MGR）**：pipeline、认证、视图与选主、一致性级别；再讲**分库分表**的设计与取舍。
 >
-> **源码版本**：MySQL 8.0.40（tag `mysql-8.0.40`），涉及 `plugin/group_replication/src/plugin.cc`、`observer_trans.cc`、`pipeline_factory.cc`、`certifier.h`、`certifier.cc`、`consistency_manager.cc`、`gcs_event_handlers.cc`、`recovery.cc`、`plugin_handlers/primary_election_invocation_handler.cc`、`sql/sys_vars.cc` 等。
+> **源码版本**：MySQL 8.0.40（tag mysql-8.0.40），涉及 plugin/group_replication/src/plugin.cc、observer_trans.cc、pipeline_factory.cc、certifier.h、certifier.cc、consistency_manager.cc、gcs_event_handlers.cc、recovery.cc、plugin_handlers/primary_election_invocation_handler.cc、sql/sys_vars.cc 等。
 >
-> **注意**：MGR 在 8.0.40 中是**插件**（`group_replication`），代码在 `plugin/group_replication/` 下；共识层是 GCS/XCom（`libmysqlgcs`）。分库分表不是 MySQL 内置功能，本篇第 4.5 节及之后是架构设计视角。
+> **注意**：MGR 在 8.0.40 中是**插件**（group_replication），代码在 plugin/group_replication/ 下；共识层是 GCS/XCom（libmysqlgcs）。分库分表不是 MySQL 内置功能，本篇第 4.5 节及之后是架构设计视角。
 
 ---
 
@@ -24,22 +24,26 @@
 
 **MGR 不是分片中间件**：一组内每个成员都存**全量数据**；要分片，还是得按分片键拆多组/多库。
 
+先把"MGR 解决什么"说清楚：它解决的是**单组内的高可用与提交一致性**——组内多数派确认后，即使少数节点故障，已认证的事务也不会丢；成员故障后通过视图变更与选主自动恢复服务。它**不解决**：数据量超过单机、写压力超过单机时的扩展问题，也不提供跨组事务。把这三点分开，就知道什么时候该用 MGR、什么时候需要分库分表或者两者叠加。
+
 ---
 
 ## 二、背景：从主从到组复制
 
-- **异步主从**：主库提交后不等从库；主库挂了可能丢已提交事务；切换要人工/外部工具
-- **半同步**：主库等至少一个从库 ACK（M11），但 ACK 只代表 binlog 到了从库 IO；主库挂了时从库可能还没回放
-- **MGR**：事务提交前在组内做**认证**（冲突检测）并广播，组内多数派确认后才提交；成员故障、分区由 GCS/XCom 处理，组长/主节点通过视图变更与选主自动完成
-- **定位**：不是"强一致的分布式数据库"，而是在"单组、全量副本"前提下提供高可用与提交一致性；跨分片扩展仍要靠中间件
+- **异步主从**：主库提交后不等从库；主库挂了可能丢已提交事务；切换要人工/外部工具；
+- **半同步**：主库等至少一个从库 ACK（M11），但 ACK 只代表 binlog 到了从库 IO；主库挂了时从库可能还没回放；
+- **MGR**：事务提交前在组内做**认证**（冲突检测）并广播，组内多数派确认后才提交；成员故障、分区由 GCS/XCom 处理，组长/主节点通过视图变更与选主自动完成；
+- **定位**：不是"强一致的分布式数据库"，而是在"单组、全量副本"前提下提供高可用与提交一致性；跨分片扩展仍要靠中间件。
 
 **MGR 的关键约束**：
 
-- 只支持 **ROW** 格式 binlog，且 `binlog_format=ROW`、`log_replica_updates` 等需要配置
-- 需要 **GTID**（`gtid_mode=ON`、`enforce_gtid_consistency=ON`）
-- 至少要 3 个成员才有容错（多数派 = 2）
-- 多主模式（`single_primary_mode=OFF`）要求事务在所有成员上无冲突（`enforce_update_everywhere_checks` 默认 `false` 可关，但风险自担）
-- DDL / 大事务有限制（`group_replication_transaction_size_limit` 等）
+- 只支持 **ROW** 格式 binlog，且 `binlog_format=ROW`、log_replica_updates 等需要配置；
+- 需要 **GTID**（gtid_mode=ON、enforce_gtid_consistency=ON）；
+- 至少要 3 个成员才有容错（多数派 = 2）；
+- 多主模式（single_primary_mode=OFF）要求事务在所有成员上无冲突（enforce_update_everywhere_checks 默认 false 可关，但风险自担）；
+- DDL / 大事务有限制（group_replication_transaction_size_limit 等）。
+
+这些约束不是"配置麻烦"，而是共识协议的前提：ROW 保证每个成员看到相同的行变更；GTID 保证成员之间能按全局事务号对齐与去重；3 个成员才有"多数派"这个概念。少了一个前提，MGR 的"多数派确认"就无法覆盖真实的数据变更。
 
 ---
 
@@ -51,55 +55,55 @@
 
 | 组件 | 作用 |
 |---|---|
-| `group_replication` 插件（`plugin.cc`） | 事务钩子、成员管理、恢复、选主、系统变量 |
-| GCS（`libmysqlgcs`） | 组通信抽象：视图（view）、成员、消息 |
-| XCom（`libmysqlgcs/src/bindings/xcom`） | 共识实现（Paxos 变体）；选 leader、广播、多数派确认 |
-| `Observer` / hooks | 事务提交、视图变更、恢复等生命周期钩子 |
+| group_replication 插件（`plugin.cc`） | 事务钩子、成员管理、恢复、选主、系统变量 |
+| GCS（libmysqlgcs） | 组通信抽象：视图（view）、成员、消息 |
+| XCom（libmysqlgcs/src/bindings/xcom） | 共识实现（Paxos 变体）；选 leader、广播、多数派确认 |
+| Observer / hooks | 事务提交、视图变更、恢复等生命周期钩子 |
 
-**事务 pipeline**（`pipeline_factory.cc`）：应用的事务事件要经过三个 handler：
+**事务 pipeline**（pipeline_factory.cc）：应用的事务事件要经过三个 handler：
 
 ![代码 1](12-MGR与分库分表-figs/code-1.png)
 
-1. **CATALOGING_HANDLER**（`Event_cataloger`）：事件分类
-2. **CERTIFICATION_HANDLER**（`Certification_handler`）：认证、冲突检测
-3. **SQL_THREAD_APPLICATION_HANDLER**（`Applier_handler`）：交给 SQL 线程/worker 回放
+1. **CATALOGING_HANDLER**（Event_cataloger）：事件分类；
+2. **CERTIFICATION_HANDLER**（Certification_handler）：认证、冲突检测；
+3. **SQL_THREAD_APPLICATION_HANDLER**（Applier_handler）：交给 SQL 线程/worker 回放。
 
-### 3.2 `Certifier`：认证与 write set
+pipeline 的顺序也说明了 MGR 的核心思想：**先分类、再认证、最后应用**。认证在应用之前，是为了让"冲突的事务"在真正改数据之前就被拒绝；如果先应用再检测，冲突已经落盘，回滚成本更高。
 
-![代码 2](12-MGR与分库分表-figs/code-2.png)
+### 3.2 Certifier：认证与 write set
 
-- **`Certification_info`**：`write_set` 项 → 该事务的 `Gtid_set_ref`（snapshot version）
-- **`certify`** 返回：`>0` 认证通过、`0` 认证失败（冲突，要回滚）、`<0` 错误
+Certifier 的 certify 接收：snapshot_version（当前事务看到的已认证事务集合）、write_set（事务修改了哪些行的标识）、generate_group_id（是否生成组事务号/GTID）、member_uuid、gle（GTID log event）、local_transaction；返回 &gt;0 认证通过，0 认证失败，&lt;0 错误。内部维护 Certification_info：write_set 项 → Gtid_set_ref（上次改这一项的事务的快照版本）。
+
+- **Certification_info**：write_set 项 → 该事务的 Gtid_set_ref（snapshot version）；
+- **certify** 返回：&gt;0 认证通过、0 认证失败（冲突，要回滚）、&lt;0 错误。
 
 ### 3.3 一致性级别
 
-![代码 3](12-MGR与分库分表-figs/code-3.png)
-
 | 级别 | 语义 |
 |---|---|
-| `EVENTUAL`（默认） | 不等待；最终一致 |
-| `BEFORE_ON_PRIMARY_FAILOVER` | 从节点被提升为主节点时，先等它应用完旧主已提交的事务，避免新主读到旧数据 |
-| `BEFORE` | 事务开始前等前面所有已认证事务在其他成员上应用完 |
-| `AFTER` | 事务提交等它在所有成员上应用完（读己之写一致） |
-| `BEFORE_AND_AFTER` | 两者都要 |
+| EVENTUAL（默认） | 不等待；最终一致 |
+| BEFORE_ON_PRIMARY_FAILOVER | 从节点被提升为主节点时，先等它应用完旧主已提交的事务，避免新主读到旧数据 |
+| BEFORE | 事务开始前等前面所有已认证事务在其他成员上应用完 |
+| AFTER | 事务提交等它在所有成员上应用完（读己之写一致） |
+| BEFORE_AND_AFTER | 两者都要 |
 
-**默认 `EVENTUAL`**：MGR 的默认更强的是"提交一致/不丢已提交"，读一致性仍取决于一致性级别。
+**默认 EVENTUAL**：MGR 的默认更强的是"提交一致/不丢已提交"，读一致性仍取决于一致性级别。也就是说，即使配置了 MGR，默认情况下从节点读到的数据也可能落后于主节点；需要"读己之写"或"全局读一致"时，才把特定事务的一致性级别提高到 BEFORE/AFTER。
 
-### 3.4 关键默认值（`plugin.cc` / `plugin_variables.h`）
+### 3.4 关键默认值（plugin.cc / plugin_variables.h）
 
 | 变量 | 默认 | 含义 |
 |---|---|---|
-| `group_replication_group_name` | 无默认（必须设） | 组 UUID |
-| `group_replication_single_primary_mode` | **true** | 单主模式 |
-| `group_replication_paxos_single_leader` | **0（关闭）** | 单主模式下是否用单一共识 leader |
-| `group_replication_member_expel_timeout` | **5 秒** | 怀疑成员失败后多久驱逐 |
-| `group_replication_member_weight` | **50** | 选主权重（0–100） |
-| `group_replication_flow_control_mode` | **QUOTA** | 流控模式 |
-| `group_replication_flow_control_certifier_threshold` | **25000** | 认证队列积压阈值 |
-| `group_replication_flow_control_applier_threshold` | **25000** | 回放队列积压阈值 |
-| `group_replication_consistency` | **EVENTUAL** | 事务一致性级别 |
-| `group_replication_message_cache_size` | 1GB | XCom 消息缓存 |
-| `group_replication_autorejoin` | 视版本 | 被驱逐后自动重加 |
+| group_replication_group_name | 无默认（必须设） | 组 UUID |
+| group_replication_single_primary_mode | **true** | 单主模式 |
+| group_replication_paxos_single_leader | **0（关闭）** | 单主模式下是否用单一共识 leader |
+| group_replication_member_expel_timeout | **5 秒** | 怀疑成员失败后多久驱逐 |
+| group_replication_member_weight | **50** | 选主权重（0–100） |
+| group_replication_flow_control_mode | **QUOTA** | 流控模式 |
+| group_replication_flow_control_certifier_threshold | **25000** | 认证队列积压阈值 |
+| group_replication_flow_control_applier_threshold | **25000** | 回放队列积压阈值 |
+| group_replication_consistency | **EVENTUAL** | 事务一致性级别 |
+| group_replication_message_cache_size | 1GB | XCom 消息缓存 |
+| group_replication_autorejoin | 视版本 | 被驱逐后自动重加 |
 
 ---
 
@@ -107,65 +111,68 @@
 
 ### 4.1 事务提交：before_commit 钩子
 
-![代码 4](12-MGR与分库分表-figs/code-4.png)
+![代码 2](12-MGR与分库分表-figs/code-2.png)
 
 **提交前的动作**：
 
-1. `group_replication_trans_before_commit` 检查插件在运行、成员状态 ONLINE
-2. 把事务的 **write set**（`Transaction_write_set`）和 **binlog 事务内容** 序列化成 `Transaction_message`（或带一致性保证的版本）
-3. `transactions_latch->registerTicket(thread_id)`：登记这个事务在等待认证结果
-4. **流控** `flow_control_module->do_wait()`：组内积压超过阈值时先等待
-5. `gcs_module->send_transaction_message`：把事务广播给组；GCS/XCom 在组内达成**多数派**才算发出
-6. `waitTicket`：等**认证**结果回来；认证失败（冲突）→ `error` 非 0 → 事务回滚
-7. 认证通过 → 返回 0，事务继续 InnoDB 提交
+1. group_replication_trans_before_commit 检查插件在运行、成员状态 ONLINE；
+2. 把事务的 **write set**（Transaction_write_set）和 **binlog 事务内容** 序列化成 Transaction_message（或带一致性保证的版本）；
+3. transactions_latch-&gt;registerTicket(thread_id)：登记这个事务在等待认证结果；
+4. **流控** flow_control_module-&gt;do_wait()：组内积压超过阈值时先等待；
+5. gcs_module-&gt;send_transaction_message：把事务广播给组；GCS/XCom 在组内达成**多数派**才算发出；
+6. waitTicket：等**认证**结果回来；认证失败（冲突）→ error 非 0 → 事务回滚；
+7. 认证通过 → 返回 0，事务继续 InnoDB 提交。
 
-**所以 MGR 是"认证在提交前、提交由本地完成、但事务必须先组内传播"**；不是"所有成员都提交成功才返回"（除非配了 `AFTER` 一致性级别）。
+**所以 MGR 是"认证在提交前、提交由本地完成、但事务必须先组内传播"**；不是"所有成员都提交成功才返回"（除非配了 AFTER 一致性级别）。
+
+下图把一次 MGR 提交从 before_commit 到认证结果、再到本地提交的路径串起来：
+
+![MGR 一次提交的端到端流程](12-MGR与分库分表-figs/fig2-mgr-commit-flow.png)
 
 ### 4.2 认证（Certifier）：冲突检测
 
-![代码 5](12-MGR与分库分表-figs/code-5.png)
-
-![代码 6](12-MGR与分库分表-figs/code-6.png)
-
-![代码 7](12-MGR与分库分表-figs/code-7.png)
+![代码 3](12-MGR与分库分表-figs/code-3.png)
 
 **认证逻辑**：
 
-- 每个事务带 **write set**（修改了哪些行的标识）和 **snapshot_version**（它能看到的事务集合）
-- 对 write set 的每一项，查 `certification_info` 里上一次改它的已认证事务：
-  - 如果上次事务的 snapshot 不是当前 snapshot 的子集 → **冲突**（双主/多主下两个事务并发改同一行）→ 返回 0（负认证）
-  - 否则通过，生成组 GTID（`get_group_next_available_gtid`），把 write set 项更新为当前 snapshot（`add_item`）
-- **单主模式下默认关闭冲突检测？**：单主模式下所有写都经过主节点，正常没有并发冲突；但主切/多主时由 `conflict_detection_enable` 控制（`gcs_event_handlers.cc` 里视图变更会按组成员配置启用）
-- 认证通过的事务放进 applier 队列，从库（或主库）异步应用
+- 每个事务带 **write set**（修改了哪些行的标识）和 **snapshot_version**（它能看到的事务集合）；
+- 对 write set 的每一项，查 certification_info 里上一次改它的已认证事务：
+  - 如果上次事务的 snapshot 不是当前 snapshot 的子集 → **冲突**（双主/多主下两个事务并发改同一行）→ 返回 0（负认证）；
+  - 否则通过，生成组 GTID（get_group_next_available_gtid），把 write set 项更新为当前 snapshot（add_item）；
+- **单主模式下默认关闭冲突检测？**：单主模式下所有写都经过主节点，正常没有并发冲突；但主切/多主时由 conflict_detection_enable 控制（`gcs_event_handlers.cc` 里视图变更会按组成员配置启用）；
+- 认证通过的事务放进 applier 队列，从库（或主库）异步应用。
 
-**为什么 MGR 能保证"不丢已提交"**：事务在提交前先经组内多数派确认并认证；只要多数派活着，已认证的事务就不会丢。但**本地应用**可能滞后（`EVENTUAL`），所以读一致性要靠一致性级别。
+**为什么 MGR 能保证"不丢已提交"**：事务在提交前先经组内多数派确认并认证；只要多数派活着，已认证的事务就不会丢。但**本地应用**可能滞后（EVENTUAL），所以读一致性要靠一致性级别。
+
+add_item 的作用是把"这个 write set 项最近一次被哪个事务改过"记下来：它从 certification_info 中查已有项，记录 previous_sequence_number，再更新为当前 snapshot_version。下一次有事务改同一项时，拿到的 snapshot_version 就是上一次的版本，is_subset 判断由此成立。
 
 ### 4.3 视图（View）与主节点选举
 
-![代码 8](12-MGR与分库分表-figs/code-8.png)
+- 成员加入/离开/被驱逐 → GCS 产生**新视图**（view id 递增），on_view_changed 处理；
+- 更新成员信息、必要时启用冲突检测、把 View_change_pipeline_action 推进 pipeline；
+- **主节点选举**（单主模式）：Primary_election_handler::request_group_primary_election 发出 Single_primary_message，在组内广播、执行 execute_primary_election；可用 group_replication_set_as_primary() 手动切主（8.0.26+ 支持）；
+- 权重 group_replication_member_weight 影响选主；group_replication_paxos_single_leader=OFF（8.0.40 默认）表示不启用"单一共识 leader"优化。
 
-- 成员加入/离开/被驱逐 → GCS 产生**新视图**（view id 递增），`on_view_changed` 处理
-- 更新成员信息、必要时启用冲突检测、把 `View_change_pipeline_action` 推进 pipeline
-- **主节点选举**（单主模式）：
+![代码 4](12-MGR与分库分表-figs/code-4.png)
 
-![代码 9](12-MGR与分库分表-figs/code-9.png)
+**恢复**：新加入/重新加入的成员走 Recovery_module::start_recovery → recovery_thread_handle：
 
-- 选主消息 `Single_primary_message` 在组内广播、执行 `execute_primary_election`；可用 `group_replication_set_as_primary()` 手动切主（8.0.26+ 支持）
-- 权重 `group_replication_member_weight` 影响选主；`group_replication_paxos_single_leader=OFF`（8.0.40 默认）表示不启用"单一共识 leader"优化
-- **恢复**：新加入/重新加入的成员走 `Recovery_module::start_recovery` → `recovery_thread_handle`：
+![代码 5](12-MGR与分库分表-figs/code-5.png)
 
-![代码 10](12-MGR与分库分表-figs/code-10.png)
+- 恢复用 **group_replication_recovery 通道** 从 donor 拉取数据/日志；8.0.17+ 也可用 **Clone** 插件做物理快照（remote_clone_handler，group_replication_clone_threshold 控制）；
+- 恢复完成后，成员状态从 RECOVERING 变 ONLINE，后续由组内事务流继续追平。
 
-- 恢复用 **group_replication_recovery 通道** 从 donor 拉取数据/日志；8.0.17+ 也可用 **Clone** 插件做物理快照（`remote_clone_handler`，`group_replication_clone_threshold` 控制）
-- 恢复完成后，成员状态从 RECOVERING 变 ONLINE，后续由组内事务流继续追平
+下图把"成员变化 → 视图变更 → 恢复/选主 → ONLINE"的状态转换画在一起：
+
+![成员视图、恢复与选主状态](12-MGR与分库分表-figs/fig3-view-lifecycle.png)
 
 ### 4.4 一致性级别怎么实现
 
-![代码 11](12-MGR与分库分表-figs/code-11.png)
+![代码 6](12-MGR与分库分表-figs/code-6.png)
 
-- **BEFORE**：事务开始前等前面已认证事务在组内应用完（`transaction_begin_sync_before_execution` / `transaction_begin_sync_prepared_transactions`）
-- **AFTER**：认证后注册到 `Transaction_consistency_manager`（`after_certification`），等**所有成员**回放/提交完（`after_applier_prepare` / `after_commit` 里更新状态）
-- **代价**：`AFTER` 让每次提交等全部成员应用 → 延迟高、吞吐降；`BEFORE` 也有等待成本
+- **BEFORE**：事务开始前等前面已认证事务在组内应用完（transaction_begin_sync_before_execution / transaction_begin_sync_prepared_transactions）；
+- **AFTER**：认证后注册到 Transaction_consistency_manager（after_certification），等**所有成员**回放/提交完（after_applier_prepare / after_commit 里更新状态）；
+- **代价**：AFTER 让每次提交等全部成员应用 → 延迟高、吞吐降；BEFORE 也有等待成本。
 
 ### 4.5 从 MGR 到分库分表：分片设计与取舍
 
@@ -181,16 +188,16 @@
 
 **分片键选择**：
 
-- 查询频率高、分布均匀、**尽量不跨分片**（不能既是 A 的查询条件又是 B 的）
-- 避免热点（时间戳、自增主键按 hash 可能导致新数据集中）
-- 常见：用户 ID、租户 ID、订单号（注意路由后能做到"按用户查全部订单"）
-- **不能变更**或变更成本极高 → 选稳定的业务主键
+- 查询频率高、分布均匀、**尽量不跨分片**（不能既是 A 的查询条件又是 B 的）；
+- 避免热点（时间戳、自增主键按 hash 可能导致新数据集中）；
+- 常见：用户 ID、租户 ID、订单号（注意路由后能做到"按用户查全部订单"）；
+- **不能变更**或变更成本极高 → 选稳定的业务主键。
 
 **路由**：
 
-- **客户端 SDK**（如 ShardingSphere-JDBC）：应用内置分片算法，性能好、对应用代码有侵入
-- **代理层**（ShardingSphere-Proxy、Vitess 等）：应用连代理，协议兼容 MySQL；多一跳，运维简单、语言无关
-- 路由 = 分片键提取 → 计算目标分片 → 改写 SQL（表名/库名）→ 合并结果
+- **客户端 SDK**（如 ShardingSphere-JDBC）：应用内置分片算法，性能好、对应用代码有侵入；
+- **代理层**（ShardingSphere-Proxy、Vitess 等）：应用连代理，协议兼容 MySQL；多一跳，运维简单、语言无关；
+- 路由 = 分片键提取 → 计算目标分片 → 改写 SQL（表名/库名）→ 合并结果。
 
 **跨分片问题与方案**：
 
@@ -222,28 +229,28 @@
 
 ### 5.2 单主 vs 多主
 
-- **单主（默认）**：只有主节点可写，冲突少、简单；主节点故障自动选主（或手动 `set_as_primary`）
-- **多主**：所有节点可写，需要 writeset 冲突检测（负认证会回滚事务）；适合写冲突极少的场景（如按分片/租户写不同数据）；`enforce_update_everywhere_checks` 默认 `false`，但开启更安全
-- 多主易产生认证失败/死锁，故障诊断更复杂；选型时优先单主
+- **单主（默认）**：只有主节点可写，冲突少、简单；主节点故障自动选主（或手动 set_as_primary）；
+- **多主**：所有节点可写，需要 writeset 冲突检测（负认证会回滚事务）；适合写冲突极少的场景（如按分片/租户写不同数据）；enforce_update_everywhere_checks 默认 false，但开启更安全；
+- 多主易产生认证失败/死锁，故障诊断更复杂；选型时优先单主。
 
 ### 5.3 一致性级别
 
-- `EVENTUAL`（默认）：性能好、最终一致
-- `BEFORE`/`AFTER`/`BEFORE_AND_AFTER`：读己之写/全局读一致；代价是延迟
-- 只有在业务确实需要（如读己之写、切主不读旧值）时才对特定事务设高一致性级别
+- `EVENTUAL`（默认）：性能好、最终一致；
+- BEFORE/AFTER/BEFORE_AND_AFTER：读己之写/全局读一致；代价是延迟；
+- 只有在业务确实需要（如读己之写、切主不读旧值）时才对特定事务设高一致性级别。
 
-### 5.4 为什么默认关闭 `paxos_single_leader`
+### 5.4 为什么默认关闭 paxos_single_leader
 
-- 单主模式下所有写都经过主节点，理论上只需要一个"共识 leader"即可优化 Paxos
-- 8.0.40 中该变量默认 **0（OFF）**，开启后减少多数派通信，但行为/兼容性需要评估；是否开启看版本与业务
-- 注意：8.0.27 引入，属于优化开关，不是默认行为
+- 单主模式下所有写都经过主节点，理论上只需要一个"共识 leader"即可优化 Paxos；
+- 8.0.40 中该变量默认 **0（OFF）**，开启后减少多数派通信，但行为/兼容性需要评估；是否开启看版本与业务；
+- 注意：8.0.27 引入，属于优化开关，不是默认行为。
 
 ### 5.5 分库分表的取舍
 
-- **分片**解决单库容量/写入瓶颈，但引入跨库事务、跨分片查询、全局 ID、扩容迁移的复杂度
-- **优先**：先优化 SQL/索引/读写分离/归档/缓存；确实到单机极限再分片
-- **分片键**是核心设计：定错要迁移；查询模式决定分片键
-- **中间件 vs SDK**：SDK 性能好但侵入；代理运维简单但多一跳、需处理连接/事务兼容
+- **分片**解决单库容量/写入瓶颈，但引入跨库事务、跨分片查询、全局 ID、扩容迁移的复杂度；
+- **优先**：先优化 SQL/索引/读写分离/归档/缓存；确实到单机极限再分片；
+- **分片键**是核心设计：定错要迁移；查询模式决定分片键；
+- **中间件 vs SDK**：SDK 性能好但侵入；代理运维简单但多一跳、需处理连接/事务兼容。
 
 ---
 
@@ -251,20 +258,20 @@
 
 ### 6.1 MGR 状态与监控
 
-![代码 12](12-MGR与分库分表-figs/code-12.png)
-
-![代码 13](12-MGR与分库分表-figs/code-13.png)
-
-![代码 14](12-MGR与分库分表-figs/code-14.png)
+- `performance_schema.replication_group_members`：看每个成员的 MEMBER_STATE（ONLINE / RECOVERING / OFFLINE / ERROR）；
+- performance_schema.replication_group_member_stats：COUNT_TRANSACTIONS_IN_QUEUE、APPLIED、CONFLICTS_DETECTED 等；
+- performance_schema.replication_group_communication_information：视图/通信信息；
+- performance_schema.replication_group_member_actions、replication_group_configuration_version；
+- 手动切主：group_replication_set_as_primary('uuid')（8.0.26+）；成员被驱逐原因看错误日志。
 
 ### 6.2 MGR 常见问题
 
 | 问题 | 原因/处理 |
 |---|---|
 | 成员一直 RECOVERING | donor 不可用、复制过滤、clone 失败、网络不通；看 recovery 通道错误 |
-| 成员被驱逐/分区 | 网络抖动、`member_expel_timeout`（默认 5s）太短、GC/CPU 停顿；排查日志/网络 |
+| 成员被驱逐/分区 | 网络抖动、member_expel_timeout（默认 5s）太短、GC/CPU 停顿；排查日志/网络 |
 | 认证失败（多主） | 两个节点并发改同一行；负认证回滚事务；改单主或调整写分布 |
-| 流控触发、延迟上升 | `flow_control_certifier_threshold`/`applier_threshold` 25000；积压导致限流 |
+| 流控触发、延迟上升 | flow_control_certifier_threshold/applier_threshold 25000；积压导致限流 |
 | 成员数 > 9 | 单主建议 ≤ 9；更多节点多数派成本高、性能下降 |
 | 主节点故障后短暂不可写 | 视图变更 + 选主需要时间；客户端要重试 |
 
@@ -275,7 +282,7 @@
 | 分片键 | 设计前定好；避免跨分片查询/事务 |
 | 全局 ID | 雪花/号段；不能依赖分片自增 |
 | 跨分片事务 | 尽量单分片事务；跨分片用 TCC/Saga/XXA 并接受最终一致 |
-| 跨分页 | 避免 `LIMIT offset` 深分页；用游标/覆盖索引/ES |
+| 跨分页 | 避免 LIMIT offset 深分页；用游标/覆盖索引/ES |
 | 扩容 | 双写 + binlog 同步 + 校验 + 灰度 |
 | 监控 | 分片数据分布（倾斜）、慢 SQL、连接数、路由失败、跨库事务比例 |
 | 与高可用叠加 | 每个分片组可做主从/MGR；读走从库；写走主库 |
@@ -290,30 +297,30 @@
 > MGR 是 MySQL 组复制：组内多数派确认事务，成员故障自动选主，不像主从那样依赖外部切换。
 
 **良好**：
-> 1. 基于 GCS/XCom（Paxos 变体）实现组通信与多数派；事务提交前广播并认证
-> 2. 认证：事务携带 write set，与已认证事务比较，发现冲突则负认证回滚；单主模式下基本无写冲突
-> 3. 单主/多主（`single_primary_mode` 默认 true）；主节点故障自动选举（`member_weight` 影响权重）
-> 4. 视图变更：成员加入/离开/被驱逐产生新 view；新成员通过 recovery 通道/clone 追数据
-> 5. 一致性级别 `group_replication_consistency` 默认 EVENTUAL；可选 BEFORE/AFTER/BEFORE_AND_AFTER
-> 6. 要求 ROW binlog、GTID、至少 3 节点；性能比异步主从差
+> 1. 基于 GCS/XCom（Paxos 变体）实现组通信与多数派；事务提交前广播并认证；
+> 2. 认证：事务携带 write set，与已认证事务比较，发现冲突则负认证回滚；单主模式下基本无写冲突；
+> 3. 单主/多主（single_primary_mode 默认 true）；主节点故障自动选举（member_weight 影响权重）；
+> 4. 视图变更：成员加入/离开/被驱逐产生新 view；新成员通过 recovery 通道/clone 追数据；
+> 5. 一致性级别 group_replication_consistency 默认 EVENTUAL；可选 BEFORE/AFTER/BEFORE_AND_AFTER；
+> 6. 要求 ROW binlog、GTID、至少 3 节点；性能比异步主从差。
 
 **优秀**：
 > 补充源码：
-> - `pipeline_factory.cc`：`STANDARD_GROUP_REPLICATION_PIPELINE` = `CATALOGING_HANDLER` → `CERTIFICATION_HANDLER` → `SQL_THREAD_APPLICATION_HANDLER`
-> - `observer_trans.cc`：`group_replication_trans_before_commit` 里生成 `Transaction_message`，`transactions_latch->registerTicket`，流控 `do_wait`，`gcs_module->send_transaction_message`，`waitTicket` 等认证；认证失败回滚
-> - `certifier.cc`：`Certifier::certify` 遍历 write_set，`get_certified_write_set_snapshot_version`，若已认证 snapshot 不是当前 `snapshot_version` 的子集 → 冲突；通过后 `get_group_next_available_gtid` + `add_item`
-> - `gcs_event_handlers.cc`：`on_view_changed` 处理加入/离开/驱逐，`View_change_pipeline_action`，按成员配置启用 `conflict_detection`
-> - `primary_election_invocation_handler.cc`：`request_group_primary_election` / `execute_primary_election`；`single_primary_message`
-> - `recovery.cc`：`Recovery_module::start_recovery` → `recovery_thread_handle`：等 applier suspension → state transfer / clone
-> - 默认值：`single_primary_mode=true`、`paxos_single_leader=0`、`member_expel_timeout=5`、`member_weight=50`、`flow_control_mode=QUOTA`、阈值 25000、`consistency=EVENTUAL`
+> - `pipeline_factory.cc`：STANDARD_GROUP_REPLICATION_PIPELINE = CATALOGING_HANDLER → CERTIFICATION_HANDLER → SQL_THREAD_APPLICATION_HANDLER
+> - observer_trans.cc：group_replication_trans_before_commit 里生成 Transaction_message，transactions_latch-&gt;registerTicket，流控 do_wait，gcs_module-&gt;send_transaction_message，waitTicket 等认证；认证失败回滚
+> - certifier.cc：Certifier::certify 遍历 write_set，get_certified_write_set_snapshot_version，若已认证 snapshot 不是当前 snapshot_version 的子集 → 冲突；通过后 get_group_next_available_gtid + add_item
+> - gcs_event_handlers.cc：on_view_changed 处理加入/离开/驱逐，View_change_pipeline_action，按成员配置启用 conflict_detection
+> - primary_election_invocation_handler.cc：request_group_primary_election / execute_primary_election；single_primary_message
+> - recovery.cc：Recovery_module::start_recovery → recovery_thread_handle：等 applier suspension → state transfer / clone
+> - 默认值：single_primary_mode=true、paxos_single_leader=0、member_expel_timeout=5、member_weight=50、flow_control_mode=QUOTA、阈值 25000、consistency=EVENTUAL
 
 ### 7.2 追问："MGR 怎么保证不丢数据"
 
-> 事务提交前要在组内传播并得到认证、组内多数派确认（XCom 共识）后，才继续本地提交；多数派存活时已认证事务不会丢。注意这不等同于"所有从节点都有最新数据"：应用是异步的，读一致性由 `group_replication_consistency` 控制（默认 EVENTUAL）。
+> 事务提交前要在组内传播并得到认证、组内多数派确认（XCom 共识）后，才继续本地提交；多数派存活时已认证事务不会丢。注意这不等同于"所有从节点都有最新数据"：应用是异步的，读一致性由 group_replication_consistency 控制（默认 EVENTUAL）。
 
 ### 7.3 追问："一致性级别有哪些，代价是什么"
 
-> `EVENTUAL`（默认）、`BEFORE_ON_PRIMARY_FAILOVER`、`BEFORE`、`AFTER`、`BEFORE_AND_AFTER`。`BEFORE` 在事务开始前等前面已认证事务在成员上应用完；`AFTER` 在提交后等本事务在所有成员上应用完；两者都配则都要等。代价是延迟上升、吞吐下降，按需对关键事务设置。
+> EVENTUAL（默认）、BEFORE_ON_PRIMARY_FAILOVER、BEFORE、AFTER、BEFORE_AND_AFTER。BEFORE 在事务开始前等前面已认证事务在成员上应用完；AFTER 在提交后等本事务在所有成员上应用完；两者都配则都要等。代价是延迟上升、吞吐下降，按需对关键事务设置。
 
 ### 7.4 追问："MGR 能分库分表吗"
 
@@ -363,4 +370,4 @@ MySQL 12 篇到这里全部完成：
 
 ---
 
-*本文源码引用自 MySQL 8.0.40（tag `mysql-8.0.40`）的 `plugin/group_replication/src/plugin.cc`、`observer_trans.cc`、`pipeline_factory.cc`、`certifier.cc`、`certifier.h`、`consistency_manager.cc`、`gcs_event_handlers.cc`、`recovery.cc`、`plugin_handlers/primary_election_invocation_handler.cc`、`sql/sys_vars.cc` 等。函数名以该版本为准。*
+*本文源码引用自 MySQL 8.0.40（tag mysql-8.0.40）的 `plugin/group_replication/src/plugin.cc`、observer_trans.cc、pipeline_factory.cc、certifier.cc、certifier.h、consistency_manager.cc、gcs_event_handlers.cc、recovery.cc、plugin_handlers/primary_election_invocation_handler.cc、sql/sys_vars.cc 等。函数名以该版本为准。*

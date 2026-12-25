@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+                        rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "04-Distro最终一致-figs"
@@ -63,7 +63,71 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一次实例变更的复制链路",
+                  "事件 → 合并 → RPC → 落地 → 推送",
+                  ["负责节点 ephemeral 变更才进入 Distro",
+                   "执行时取最新数据；失败重试 3s"])
+    y = section(b, y, "① 触发与排队", NACOS)
+    y = step(b, y, "ClientChanged", "负责节点 ephemeral client 增删实例", NACOS)
+    y = step(b, y, "DistroClientDataProcessor", "isInvalidClient：责任 + ephemeral", NACOS)
+    y = step(b, y, "DistroProtocol.sync", "每个远端成员：DistroKey + target", NACOS)
+    y = step(b, y, "DistroDelayTask", "同 key 合并；默认延迟 1000ms", NACOS)
+    y = step(b, y, "DelayEngine", "每 100ms 扫描到期任务", NACOS, arrow_next=False)
+
+    y = section(b, y, "② 执行与落地", TEAL)
+    y = step(b, y, "DistroSyncChangeTask", "执行时 getDistroData 取最新", TEAL)
+    y = step(b, y, "DistroClientTransportAgent", "RPC 异步发送；3s 超时", TEAL)
+    y = step(b, y, "DistroDataRequestHandler", "按 ADD/CHANGE/DELETE 分发", TEAL)
+    y = step(b, y, "processData", "反序列化 ClientSyncData", TEAL)
+    y = step(b, y, "upgradeClient", "对比实例、删旧 service、setRevision", TEAL)
+    y = step(b, y, "事件 → N2 推送", "ClientRegister/Deregister → 订阅者", TEAL, arrow_next=False)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 副本一致性的状态与失败分支",
+                  "Push、Verify、Load 各管一段",
+                  ["正常：延迟 1s + 异步 RPC；失败 3s 重试",
+                   "对账：5s verify；缺失/不匹配 0 延迟补发"])
+    y = section(b, y, "① 状态推进", NACOS)
+    y = step(b, y, "S0 本地写入", "Client.addServiceInstance → ClientChanged", NACOS)
+    y = step(b, y, "S1 延迟队列", "按 (key,target) 合并；默认 1s", NACOS)
+    y = step(b, y, "S2 异步发送", "成员健康才发；超时 3s", NACOS)
+    y = step(b, y, "S3 远端应用", "processData → upgradeClient", NACOS)
+    y = step(b, y, "S4 revision 一致", "verify 成功续期；副本可用", NACOS, arrow_next=False)
+
+    y = section(b, y, "② 失败分支", TEAL)
+    y = rows_card(b, y, [
+        ("S2 失败/超时", "onFailed → 3s 重试，重新入延迟队列"),
+        ("S3 缺失/不匹配", "verify 返回 FAIL → ClientVerifyFailedEvent"),
+        ("修复补发", "syncToTarget ADD，delay=0"),
+        ("verify 异常", "不发布事件，等下一轮 5s"),
+        ("启动加载", "snapshot 失败 30s 重试；成功 finishInitial"),
+        ("快照范围", "跳过 ConnectionBased 与 persistent"),
+    ], color=TEAL)
+
+    y = section(b, y, "③ 边界", AMBER)
+    y = card(b, y, [
+        "数据范围：仅负责节点 ephemeral 发布数据",
+        "不带 subscribers：订阅留在连接本地",
+        "sync 不检查 isInitialized；verify 会跳过",
+        "DistroFilter 仅旧 HTTP 路由，不走内部复制",
+        "AP 无 quorum：分区可短暂双写",
+        "目标非 UP/RPC 不可用：直接 onFailed",
+    ], color=AMBER)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/nacos-n4-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-distro.png", FIG_DIR / "web" / "fig1-distro.jpg")
+
+    svg_path = Path("/tmp/nacos-n4-mobile-fig2.svg")
+    svg_path.write_text(fig2(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig2-distro-flow.png", FIG_DIR / "web" / "fig2-distro-flow.jpg")
+
+    svg_path = Path("/tmp/nacos-n4-mobile-fig3.svg")
+    svg_path.write_text(fig3(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig3-distro-failure.png", FIG_DIR / "web" / "fig3-distro-failure.jpg")

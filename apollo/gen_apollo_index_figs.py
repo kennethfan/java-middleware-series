@@ -32,10 +32,10 @@ def fig1():
     return knowledge_map(
         "Apollo 子系列 7 篇",
         ["模型/推送/容错 → 灰度 → RBAC/审计/HA → vs Nacos",
-         "Apollo 2.5.3 · 核心 5 + 扩展 2 · 约 4.32 万字"],
+         "Apollo 2.5.3 · 核心 5 + 扩展 2 · 约 5.17 万字"],
         groups,
         ["源码版本：Apollo 2.5.3 + apollo-java 2.5.0",
-         "7 篇 · 155 张代码截图 · 按 ① → ⑦ 或主题跳读"],
+         "7 篇 · 41 张代码截图 · 按 ① → ⑦ 或主题跳读"],
     )
 
 

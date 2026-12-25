@@ -35,10 +35,10 @@ def fig1():
     return knowledge_map(
         "Dubbo 子系列 10 篇",
         ["调用链/URL/SPI/暴露引用 → 集群/负载/协议 → 序列化/运行模型 → 治理",
-         "Apache Dubbo Java 3.3.8 · 核心 5 + 扩展 5 · 约 5.68 万字"],
+         "Apache Dubbo Java 3.3.8 · 核心 5 + 扩展 5 · 约 6.92 万字"],
         groups,
         ["源码版本：Apache Dubbo Java 3.3.8",
-         "10 篇 · 254 张代码截图 · 按 ① → ⑩ 或主题跳读"],
+         "10 篇 · 70 张代码截图 · 按 ① → ⑩ 或主题跳读"],
     )
 
 

@@ -53,7 +53,7 @@ d.text((132, 210), "RocketMQ 源码", font=F(44), fill=TEXT)
 d.text((132, 296), "9 篇索引", font=F(52), fill=ACCENT)
 
 d.text((132, 410), "从队列到 Kafka 对比 · 索引汇总", font=F(22), fill=SUB)
-d.text((132, 460), "9 篇 · 约 2.4 万字 · 5.2.0", font=F(20), fill=MUTED)
+d.text((132, 460), "9 篇 · 约 4.88 万字 · 5.2.0", font=F(20), fill=MUTED)
 d.text((132, 646), "rocketmq 5.2.0   ·   index   ·   9/9 complete", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("rocketmq 5.2.0   ·   index   ·   9/9 complete", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

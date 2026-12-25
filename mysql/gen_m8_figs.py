@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, RED, SUB, TEAL, card, header,  # noqa: E402
+from mobile_fig import (AMBER, BLUE, PURPLE, RED, SUB, TEAL, card, footer_box, header,  # noqa: E402
                         render, rows_card, section, step, svg, txt, M)
 
 BASE = Path(__file__).resolve().parent
@@ -66,7 +66,55 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一致性读如何找到可见版本", "快照读：从最新版本沿 undo 链回溯",
+                  ["输入：普通 SELECT（LOCK_NONE）+ ReadView", "输出：可见版本 / 该行不存在"])
+
+    y = section(b, y, "① 先拿快照，再读当前记录")
+    y = step(b, y, "trx_assign_read_view", "视图不活跃才 view_open；RR 复用 / RC 重建", BLUE)
+    y = step(b, y, "读取当前记录", "row_get_rec_trx_id 取 DB_TRX_ID", BLUE, arrow_next=False)
+
+    y = section(b, y, "② 判断当前版本是否可见")
+    y = step(b, y, "changes_visible(trx_id)", "小于低水位或等于自己 → 可见", TEAL,
+             arrow_next=False)
+
+    y = section(b, y, "③ 不可见：沿 undo 链回溯")
+    y = card(b, y, ["可见 → 直接返回当前版本",
+                    "不可见 → 用 DB_ROLL_PTR 取上一个版本",
+                    "回溯到可见版本 → 返回该版本",
+                    "链尾仍不可见 → old_vers = nullptr，跳过该行"], color=AMBER)
+
+    y = footer_box(b, y, ["二级索引先 PAGE_MAX_TRX_ID 粗判 → 不确定回表精判",
+                          "一致性读不阻塞写；当前读（FOR UPDATE）走另一条路"])
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · 可见性判定与 ReadView 生命周期", "同一套算法，不同的创建/关闭时机",
+                  ["输入：记录 trx_id + ReadView", "输出：可见 / 不可见与 RC/RR 差异"])
+
+    y = section(b, y, "① changes_visible 的判定顺序")
+    y = card(b, y, ["1 id < m_up_limit_id → 可见（已提交）",
+                    "2 id == m_creator_trx_id → 可见（自己）",
+                    "3 id >= m_low_limit_id → 不可见",
+                    "4 否则 m_ids 二分：在集合不可见，不在可见",
+                    "m_ids 为空 → 可见"], title="按源码顺序", color=BLUE)
+
+    y = section(b, y, "② 生命周期：RC 与 RR")
+    y = rows_card(b, y, [
+        ("RR（默认）", "事务首次一致性读创建，事务内复用；提交/回滚关闭"),
+        ("RC", "每条语句开始创建，语句结束关闭；语句间可见新提交"),
+    ], color=TEAL)
+
+    y = footer_box(b, y, ["链尾仍不可见 → 快照里该行不存在",
+                          "视图不关 → low_limit_no 不推进 → purge 不能回收",
+                          "二级索引页级粗判 → 回表精判"])
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/m8-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-mvcc.png", FIG_DIR / "web" / "fig1-mvcc.jpg")
+    for name, fn in (("fig1-mvcc", fig1), ("fig2-consistent-read", fig2),
+                     ("fig3-visibility-lifecycle", fig3)):
+        svg_path = Path(f"/tmp/m8-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

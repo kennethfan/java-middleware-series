@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, M, RED, SUB, TEAL, card, header, render,  # noqa: E402
+from mobile_fig import (AMBER, BLUE, M, RED, SUB, TEAL, card, footer_box, header, render,  # noqa: E402
                         rows_card, section, step, svg, txt)
 
 BASE = Path(__file__).resolve().parent
@@ -73,7 +73,59 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · RR 当前读的加锁决策流程", "从隔离级别到锁类型，再到插入冲突",
+                  ["输入：SELECT ... FOR UPDATE / UPDATE / DELETE", "输出：记录锁 / 间隙锁 / next-key / 等待"])
+
+    y = section(b, y, "① 先决定要不要锁间隙")
+    y = step(b, y, "set_also_gap_locks", "RR 默认 true；RC 等低隔离级别 false", BLUE,
+             arrow_next=False)
+
+    y = section(b, y, "② 扫描到记录后")
+    y = step(b, y, "unique_search?", "唯一索引等值 + 无 NULL → true", TEAL)
+    y = step(b, y, "row_to_range_relation", "row_can_be_in_range / gap_can_intersect", TEAL)
+    y = step(b, y, "lock_type", "ORDINARY / REC_NOT_GAP / GAP / 跳过", TEAL,
+             arrow_next=False)
+
+    y = section(b, y, "③ 插入时：与 gap 锁冲突")
+    y = step(b, y, "插入意向锁", "LOCK_X | LOCK_GAP | LOCK_INSERT_INTENTION", AMBER)
+    y = step(b, y, "lock_rec_other_has_conflicting", "有 gap 锁 → 入等待队列", RED)
+
+    y = footer_box(b, y, ["范围扫描在边界记录加 gap；反向扫描锁 next_rec",
+                          "RC 下 skip_gap_locks=true，只加记录锁"])
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · 加锁类型决策矩阵", "两个布尔值 + 唯一搜索开关",
+                  ["row_can_be_in_range × gap_can_intersect_range", "再叠加 unique_search 与隔离级别"])
+
+    y = section(b, y, "① 记录在范围内")
+    y = rows_card(b, y, [
+        ("row=true, gap=true", "LOCK_ORDINARY（next-key：记录+前间隙）"),
+        ("row=true, gap=false", "LOCK_REC_NOT_GAP（只锁记录）"),
+    ], color=BLUE)
+
+    y = section(b, y, "② 记录不在范围内")
+    y = rows_card(b, y, [
+        ("row=false, gap=true", "LOCK_GAP（锁记录前面的间隙）"),
+        ("row=false, gap=false", "记录不在范围，直接跳过"),
+    ], color=AMBER)
+
+    y = section(b, y, "③ 让 gap 变成 false 的开关")
+    y = card(b, y, ["RC：skip_gap_locks() = true → 不锁间隙",
+                    "unique_search：唯一等值且无 NULL → gap=false",
+                    "等值不匹配：在第一个不满足条件的记录上加 LOCK_GAP"],
+             color=TEAL)
+
+    y = footer_box(b, y, ["插入意向锁只和 gap 锁冲突；gap 锁之间互相兼容",
+                          "gap 锁会让范围内的插入等待，死锁常来自范围重叠"])
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
-    svg_path = Path("/tmp/m10-mobile.svg")
-    svg_path.write_text(fig1(), encoding="utf-8")
-    render(svg_path, FIG_DIR / "fig1-nextkey.png", FIG_DIR / "web" / "fig1-nextkey.jpg")
+    for name, fn in (("fig1-nextkey", fig1), ("fig2-lock-decision", fig2),
+                     ("fig3-lock-matrix", fig3)):
+        svg_path = Path(f"/tmp/m10-{name}.svg")
+        svg_path.write_text(fn(), encoding="utf-8")
+        render(svg_path, FIG_DIR / f"{name}.png", FIG_DIR / "web" / f"{name}.jpg")

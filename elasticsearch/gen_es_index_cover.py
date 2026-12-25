@@ -53,7 +53,7 @@ d.text((132, 210), "Elasticsearch 源码", font=F(40), fill=TEXT)
 d.text((132, 296), "10 篇索引", font=F(46), fill=ACCENT)
 
 d.text((132, 410), "从倒排索引到深分页与 mapping 调优", font=F(20), fill=SUB)
-d.text((132, 460), "10 篇 · 约 3.2 万字 · ES 8.15 + Lucene 9.11.1", font=F(17), fill=MUTED)
+d.text((132, 460), "10 篇 · 约 4.61 万字 · ES 8.15 + Lucene 9.11.1", font=F(17), fill=MUTED)
 d.text((132, 646), "es 8.15.0  ·  lucene 9.11.1  ·  10/10 complete", font=M(20), fill=MUTED)
 d.text((132 + d.textlength("es 8.15.0  ·  lucene 9.11.1  ·  10/10 complete", font=M(20)), 646), "", font=F(20), fill=MUTED)
 

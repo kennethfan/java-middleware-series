@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, TEAL, card, footer_box, header,  # noqa: E402
+                        render, rows_card, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "07-RowKey设计与二级索引-figs"
@@ -75,7 +75,78 @@ def fig1():
     return svg(y + 20, b)
 
 
+def fig2():
+    b, y = header("图 2 · 一条 RowKey 的路由与预分区", "客户端查 meta，再按 [start,end) 落到 RS",
+                  ["输入：RowKey 字节串；输出：目标 Region 与 RS",
+                   "预分区只用 splitKeys 设初始边界"])
+    y = section(b, y, "① 路由", ORANGE)
+    y = step(b, y, "客户端定位", "RegionLocator → connection.locateRegion()", ORANGE)
+    y = step(b, y, "hbase:meta", "按 RowKey 找 [startKey,endKey) 与 RS", ORANGE)
+    y = step(b, y, "边界判定", "start <= row < end；空边界=表首/表尾", ORANGE)
+    y = step(b, y, "直连 RS", "HRegion.rowIsInRange 二次校验", ORANGE)
+    y = step(b, y, "位置过期", "WrongRegionException → reload 后重试", ORANGE, arrow_next=False)
+
+    y = section(b, y, "② 预分区", ORANGE)
+    y = step(b, y, "splitKeys 校验", "排序；拒绝空 key / 重复 key", ORANGE)
+    y = step(b, y, "建 RegionInfo", "N 个 splitKey → N+1 个 Region", ORANGE)
+    y = step(b, y, "CreateTableProcedure", "写 HDFS/meta/分配；等全部上线", ORANGE)
+    y = step(b, y, "自动 Split", "数据增长后由 SteppingSplitPolicy 接管", ORANGE, arrow_next=False)
+
+    y = section(b, y, "③ 热点与边界", TEAL)
+    y = card(b, y, [
+        "RowKey 单调 → 写集中到最后一个 Region",
+        "盐/哈希/反转把前缀打散；范围查询可能变 scatter",
+        "salt 桶数要与 splitKeys 对齐",
+        "0xFF 前缀 stop 为空；全 0xFF 无后缀",
+        "RowKey 上限 32767 字节；null/空被 checkRow 拒绝",
+    ], color=AMBER)
+    y = footer_box(b, y, ["不变量：start 含、end 不含；预分区只是初始边界，不负责散写。"], color=TEAL)
+    return svg(y + 20, b)
+
+
+def fig3():
+    b, y = header("图 3 · 二级索引的写入顺序与失败窗口", "同步索引：谁先写，谁承担孤儿或漏行",
+                  ["主表 RowKey 与索引表 RowKey 配对",
+                   "两张表各有 WAL/MVCC，没有跨表事务"])
+    y = section(b, y, "① 数据关系", ORANGE)
+    y = card(b, y, [
+        "主表：mainRowKey → 业务列",
+        "索引表 RowKey = hash(index) + index + mainRow",
+        "索引表 value = mainRow；查询：索引 Scan → 主表 Get",
+        "更新已索引列：读旧值，删旧索引再写新索引",
+    ], color=BLUE)
+
+    y = section(b, y, "② 写入顺序与失败窗口", ORANGE)
+    y = rows_card(b, y, [
+        ("prePut 写索引", "索引成功、主表失败 → 有索引无主数据（孤儿）"),
+        ("postPut 写索引", "主表成功、索引失败 → 有主数据无索引（漏行）"),
+        ("异步 / 队列", "主表先成功；索引最终一致，需重放/对账"),
+        ("bulk load", "不走 prePut；必须单独生成/重建索引"),
+        ("快照 / 复制", "主表与索引表需同一编排；跨表不原子"),
+    ], color=AMBER)
+
+    y = section(b, y, "③ 决策与兜底", TEAL)
+    y = card(b, y, [
+        "同步 CP：延迟↑、失败面↑、仍有孤儿要清理",
+        "异步/可靠队列：延迟低，但要幂等消费+对账",
+        "唯一索引：CheckAndMutate/唯一约束 + 冲突补偿",
+        "非唯一索引：mainRowKey 拼进索引 RowKey",
+        "统一 TTL/版本策略；定期对账 + 可重建",
+        "CP 默认 abortOnError=true；评估可用性风险",
+    ], color=TEAL)
+    y = footer_box(b, y, ["不变量：跨表没有原子提交；正确性靠幂等、重试、对账与重建。"], color=TEAL)
+    return svg(y + 20, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/hbase-h7-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-rowkey-index.png", FIG_DIR / "web" / "fig1-rowkey-index.jpg")
+
+    svg_path2 = Path("/tmp/hbase-h7-mobile-fig2.svg")
+    svg_path2.write_text(fig2(), encoding="utf-8")
+    render(svg_path2, FIG_DIR / "fig2-rowkey-routing-presplit.png", FIG_DIR / "web" / "fig2-rowkey-routing-presplit.jpg")
+
+    svg_path3 = Path("/tmp/hbase-h7-mobile-fig3.svg")
+    svg_path3.write_text(fig3(), encoding="utf-8")
+    render(svg_path3, FIG_DIR / "fig3-index-write-window.png", FIG_DIR / "web" / "fig3-index-write-window.jpg")

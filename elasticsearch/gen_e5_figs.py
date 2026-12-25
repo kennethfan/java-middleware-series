@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mobile_fig import (AMBER, BLUE, PURPLE, RED, TEAL, card, header, render,  # noqa: E402
-                        section, step, svg)
+from mobile_fig import (AMBER, BLUE, PURPLE, RED, TEAL, card, footer_box, header,  # noqa: E402
+                        render, section, step, svg)
 
 BASE = Path(__file__).resolve().parent
 FIG_DIR = BASE / "05-refresh-flush与translog-figs"
@@ -64,7 +64,82 @@ def fig1():
     return svg(y + 16, b)
 
 
+def fig2():
+    b, y = header("图 2 · 写入链路", "从请求到可搜，再到持久",
+                  ["Lucene 缓冲与 translog 并行写", "refresh 管可见性，flush 管提交与回收"])
+
+    y = section(b, y, "① 请求进入 primary")
+    y = step(b, y, "路由到 primary", "routing 命中主分片（E8）", BLUE)
+    y = step(b, y, "InternalEngine.index", "策略判断 → 生成 seqNo → 写 Lucene", BLUE)
+    y = step(b, y, "translog.add", "写前日志；REQUEST 请求结束 fsync", BLUE, arrow_next=False)
+
+    y = section(b, y, "② refresh（默认 1 秒）")
+    y = step(b, y, "DWPT flush", "内存缓冲 → 新 segment", TEAL)
+    y = step(b, y, "openIfChanged", "ReferenceManager 换 NRT reader", TEAL)
+    y = step(b, y, "文档可搜", "未 Lucene commit；崩溃靠 translog", TEAL, arrow_next=False)
+
+    y = section(b, y, "③ flush（10GB / 1min / 显式）")
+    y = step(b, y, "rollGeneration", "当前 translog 落定，开新 generation", PURPLE)
+    y = step(b, y, "commitIndexWriter", "flush 全部 DWPT + 写 segments_N", PURPLE)
+    y = step(b, y, "trimUnreferenced", "删除已被 commit 覆盖的旧 translog", PURPLE, arrow_next=False)
+
+    y = card(b, y, ["REQUEST：每请求 fsync，丢数据窗口最小",
+                    "ASYNC：每 5s 后台 fsync，宕机最多丢约 5s",
+                    "refresh 失败：可见性延迟，不会丢已写数据",
+                    "flush 失败：旧 commit 仍有效，靠 translog 重放",
+                    "写入拒绝：write 队列 10000 / pressure 10%(15%)"], color=RED, line_h=26)
+
+    y = footer_box(b, y + 2, [
+        "可搜 ≠ 已提交：refresh 只换 reader，不写 segments_N",
+        "已提交 ≠ 已回收：旧 translog 要等 flush 后才 trim",
+    ])
+    return svg(y + 16, b)
+
+
+def fig3():
+    b, y = header("图 3 · 文档的四个状态", "两个开关决定丢多少、晚多久",
+                  ["可见性开关：refresh_interval", "持久性开关：translog.durability"])
+
+    y = section(b, y, "① 四个状态（不是严格串行）")
+    y = step(b, y, "已写入缓冲", "DWPT 内存 + translog 缓冲；不可搜", BLUE)
+    y = step(b, y, "translog 持久", "fsync 完成；仍不可搜", AMBER)
+    y = step(b, y, "可搜", "refresh 换 NRT reader；未提交", TEAL)
+    y = step(b, y, "已提交", "flush 写 segments_N；可 trim 旧日志", PURPLE, arrow_next=False)
+
+    y = section(b, y, "② durability 分支")
+    y = card(b, y, ["REQUEST（默认）：每个写请求结束 fsync",
+                    "  返回客户端前已落盘，延迟多一次 fsync",
+                    "ASYNC：后台每 sync_interval=5s 一次",
+                    "  吞吐高；崩溃丢失窗口约 5 秒"], color=AMBER, line_h=26)
+
+    y = section(b, y, "③ refresh 分支")
+    y = card(b, y, ["refresh_interval=1s（默认）：近实时可搜",
+                    "refresh_interval=-1：关闭定时，手动 ?refresh",
+                    "search idle 30s：无搜索时跳过定时刷新",
+                    "refresh=wait_for：等下一次刷新完成后返回"], color=TEAL, line_h=26)
+
+    y = section(b, y, "④ flush 与恢复边界")
+    y = card(b, y, ["flush 触发：10GB / 1min / 显式 _flush",
+                    "flush 后旧 translog 才能被 trim",
+                    "崩溃恢复：最后一个 commit + 后续 translog 重放",
+                    "阈值越大：恢复越慢、translog 磁盘占用越高"],
+           color=RED, line_h=26)
+
+    y = footer_box(b, y + 2, [
+        "refresh 不依赖 fsync：ASYNC 下可能先可搜、后持久",
+        "flush 会 flush 全部 DWPT 并内部 refresh，再写 segments_N",
+    ])
+    return svg(y + 16, b)
+
+
 if __name__ == "__main__":
     svg_path = Path("/tmp/es-e5-mobile.svg")
     svg_path.write_text(fig1(), encoding="utf-8")
     render(svg_path, FIG_DIR / "fig1-write.png", FIG_DIR / "web" / "fig1-write.jpg")
+
+    svg_path.write_text(fig2(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig2-write-flow.png", FIG_DIR / "web" / "fig2-write-flow.jpg")
+
+    svg_path.write_text(fig3(), encoding="utf-8")
+    render(svg_path, FIG_DIR / "fig3-durability-state.png",
+           FIG_DIR / "web" / "fig3-durability-state.jpg")
