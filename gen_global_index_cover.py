@@ -50,16 +50,16 @@ d.rectangle([74, 150, 79, 660], fill=ACCENT)
 d.text((132, 156), "JAVA MIDDLEWARE DEEP DIVE   ·   GLOBAL INDEX", font=F(22), fill=ACCENT)
 
 d.text((132, 210), "全局索引", font=F(46), fill=TEXT)
-d.text((132, 296), "12 个子系列", font=F(40), fill=ACCENT)
+d.text((132, 296), "11 个子系列", font=F(40), fill=ACCENT)
 
-d.text((132, 410), "12 个已完成系列 · 111 篇 · 61.26 万字", font=F(20), fill=SUB)
-d.text((132, 460), "每个子系列只挂索引页 · 12/12 全部完成", font=F(18), fill=MUTED)
-d.text((132, 646), "middleware-series  ·  12/12 series  ·  complete", font=M(20), fill=MUTED)
-d.text((132 + d.textlength("middleware-series  ·  12/12 series  ·  complete", font=M(20)), 646), "", font=F(20), fill=MUTED)
+d.text((132, 410), "11 个已完成系列 · 99 篇 · 55.50 万字", font=F(20), fill=SUB)
+d.text((132, 460), "MySQL 已迁至数据库系列 · 中间件 11 系列完成", font=F(18), fill=MUTED)
+d.text((132, 646), "middleware-series  ·  11/11 series  ·  complete", font=M(20), fill=MUTED)
+d.text((132 + d.textlength("middleware-series  ·  11/11 series  ·  complete", font=M(20)), 646), "", font=F(20), fill=MUTED)
 
 # 右侧四张形态卡
 rows = [
-    ("① 缓存、消息与数据库", "4 个系列", "Redis 12 · Kafka 10 · RocketMQ 9 · MySQL 12", BLUE),
+    ("① 缓存与消息", "3 个系列", "Redis 12 · Kafka 10 · RocketMQ 9", BLUE),
     ("② 检索、宽表与 ORM", "3 个系列", "ES 10 · HBase 8 · MyBatis 6", TEAL),
     ("③ 协调、配置与 RPC", "4 个系列", "ZK 7 · Nacos 8 · Apollo 7 · Dubbo 10", AMBER),
     ("④ Spring 框架", "1 个系列 · 12 篇", "IoC · AOP · 事务 · Web · Boot · 事件 · 实战", PURPLE),

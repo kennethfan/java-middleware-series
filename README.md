@@ -10,14 +10,22 @@
 
 用户反馈：文章代码截图过多、影响排版与阅读；关键流程图偏少、部分原理讲解不够透。本轮对 **Redis 之后已完成的 11 个子系列共 97 篇文章**逐篇整改并全部重建：
 
-- **范围**：Kafka 10、RocketMQ 9、MySQL 12、Elasticsearch 10、ZooKeeper 7、HBase 8、Nacos 8、Apollo 7、Dubbo 10、MyBatis 6、Spring 10（SP1–SP10）。
+- **范围**：Kafka 10、RocketMQ 9、MySQL 12（已迁出至独立数据库系列）、Elasticsearch 10、ZooKeeper 7、HBase 8、Nacos 8、Apollo 7、Dubbo 10、MyBatis 6、Spring 10（SP1–SP10）。
 - **代码墙瘦身**：每篇 `.src.md` 只保留 **最多 8 个**源码锚点（实际 4–8 个，平均 6.5 个）；97 篇代码截图由 **2074 张降至 632 张**（减少约 70%），删除代码块所承担的解释（顺序、状态变化、关键判断、默认值、失败/边界）均改写进正文步骤、表格和段落。
 - **关键流程图补齐**：每篇内容配图由 1 张（少数 0/2 张）补到 **至少 3 张**（MyBatis 06 为 4 张），共 **292 张**（+197 张）；保留原有 fig1，新增“端到端关键流程/时序图”和“核心数据结构/状态变迁/失败边界决策图”，手机版单栏 1080px，全部 read_image 检查无右侧裁切。
 - **行内代码瘦身**：正文中的行内代码标记由 **57315 处压到 772 处**（每篇最多 8 处，平均约 8 处）；其余类名/方法名/参数名改为普通正文，仅在每章保留极少量关键配置键、路径或注解作为源码锚点，避免满屏红底代码块打断阅读；97 篇 `.src.md`/`.md`/`.html` 已同步重建。
 - **讲透原理**：97 篇中文字数由 **约 42.5 万增至 55.97 万**（+13.5 万字，约 +32%）；短文一律补到 4200 字以上，长文不低于原文，保留原 8 章结构、版本、来源说明与下一篇预告；顺带修正核查中发现的事实偏差（如 ZooKeeper 3.9.7 `StatPersisted` 实为 9 字段、Lucene 9.11.1 整块编码与 FST 行为等）。
-- **同步产物**：各篇 `.src.md` / `.md` / `.html` / 代码截图 / 内容配图 / `web/*.jpg` 已重建；各子系列索引页字数、代码截图数与知识地图已同步；全局索引（12/12 系列、111/111 篇、61.26 万字、834 张代码截图）已更新。
+- **同步产物**：各篇 `.src.md` / `.md` / `.html` / 代码截图 / 内容配图 / `web/*.jpg` 已重建；各子系列索引页字数、代码截图数与知识地图已同步；全局索引已更新；2026-12-25 MySQL 12 篇迁出后，本仓库为 11/11 中间件子系列、99/99 篇、55.50 万字、762 张代码截图。
 - **SP11–SP12 按以上标准新建**：SP11 事件机制 7066 中文字、6 张代码截图、3 张内容图、0 处行内代码；SP12 常见坑与性能调优 7174 中文字、6 张代码截图、3 张内容图、0 处行内代码。
 - **说明**：下文各篇“新增/规格/要点”等长注是历史构建记录，其中的字数、代码图张数、配图为整改前数据；最新数据以各系列进度表与各系列 `00-索引` 为准。
+
+---
+
+## 系列迁移记录（2026-12-25）
+
+- **MySQL 独立**：原 MySQL 12 篇从本仓库迁出至独立数据库系列仓库 `java-database-series`，按 **MySQL → TiDB → PolarDB** 规划；本仓库缩为 11 个中间件子系列、99 篇文章、555046 中文字、762 张代码截图。
+- 本仓库全局索引、知识地图、封面、README、总纲、各子系列索引中的 MySQL 链接已同步；数据库系列拥有独立的总纲、全局索引与 MySQL 子系列索引。
+- 迁移不重写 MySQL 文章正文与代码截图，仅调整品牌归属、索引链接与脚本路径。
 
 ---
 
@@ -196,28 +204,13 @@ python3 gen_rN_cover.py
 
 ---
 
-## MySQL 子系列进度
+## MySQL 子系列（已迁出）
 
-| 篇 | 文件 | 字数 | 状态 |
-|---|---|---|---|
-| 索引 | `mysql/00-索引.html` | 1105 | ✅ |
-| M1 InnoDB 页结构 | `mysql/01-InnoDB页结构.html` | 6224 | ✅ 核心 |
-| M2 B+ 树与聚簇索引 | `mysql/02-B+树与聚簇索引.html` | 5566 | ✅ 核心 |
-| M3 change buffer 与 AHI | `mysql/03-changebuffer与AHI.html` | 4320 | ✅ 扩展 |
-| M4 一条 SQL 的执行全流程 | `mysql/04-SQL执行全流程.html` | 5189 | ✅ 核心 |
-| M5 优化器为什么选错索引 | `mysql/05-优化器为什么选错索引.html` | 4637 | ✅ 扩展 |
-| M6 索引失效十种场景 | `mysql/06-索引失效十种场景.html` | 4977 | ✅ 扩展 |
-| M7 三种日志各管什么 | `mysql/07-三种日志各管什么.html` | 4345 | ✅ 核心 |
-| M8 MVCC 与 ReadView | `mysql/08-MVCC与ReadView.html` | 4423 | ✅ 扩展 |
-| M9 锁体系 | `mysql/09-锁体系.html` | 4372 | ✅ 扩展 |
-| M10 next-key lock | `mysql/10-next-key-lock.html` | 4317 | ✅ 核心 |
-| M11 主从复制与读写分离 | `mysql/11-主从复制与读写分离.html` | 4502 | ✅ 扩展 |
-| M12 MGR 与分库分表 | `mysql/12-MGR与分库分表.html` | 4665 | ✅ 扩展 |
+原 MySQL 12 篇（核心 5 + 扩展 7，57595 中文字、72 张代码截图、36 张内容配图，源码版本 MySQL 8.0.40）已于 2026-12-25 整体迁移至独立数据库系列仓库 **`java-database-series`**（本地路径 `../java-database-series/`，文章位于其 `mysql/` 子目录）。
 
-**MySQL 子系列 12 篇全部完成**（核心篇 5 + 扩展篇 7，含索引共 13 个文件），合计约 5.8 万中文字。源码版本 MySQL 8.0.40。
+数据库系列以 **MySQL → TiDB → PolarDB for MySQL** 为演进主线：MySQL 12 篇已完成，TiDB 10 篇（核心 5 + 扩展 5）与 PolarDB for MySQL 8 篇（核心 5 + 扩展 3）已在大纲中规划。数据库系列总索引为 `java-database-series/00-索引.html`，MySQL 子系列索引为 `java-database-series/mysql/00-索引.html`。
 
-> 构建脚本：`cd mysql && python3 build_mysql_code.py <篇目>`；封面用青色强调色（`gen_m1_cover.py`）；源码用 `https://cdn.jsdelivr.net/gh/mysql/mysql-server@mysql-8.0.40/<path>` 拉取。
-> 注意：`rem/rec.h` 在 `storage/innobase/rem/` 而不是 `include/` 下；记录头常量用它，页头常量在 `page0types.h`。
+本仓库现只维护 11 个中间件子系列、99 篇文章、555046 中文字（约 55.50 万字）、762 张代码截图。
 
 ---
 
@@ -490,7 +483,7 @@ python3 gen_rN_cover.py
 | SP11 事件机制 | `spring/11-事件机制.html` | 7066 | ✅ 扩展 |
 | SP12 常见坑与性能调优 | `spring/12-常见坑与性能调优.html` | 7174 | ✅ 扩展 |
 
-**Spring 子系列：12/12（核心 5/5、扩展 7/7）全部完成**。全系列合计 **81517 中文字**（约 8.15 万字）、**72 张代码截图**、**36 张内容配图**、12 张封面；系列索引：[Spring 索引](spring/00-索引.html)。状态：✅ 系列完结；全局进度 **111/111 篇（100%）**、**612583 中文字（约 61.26 万字）**、**834 张代码截图**。
+**Spring 子系列：12/12（核心 5/5、扩展 7/7）全部完成**。全系列合计 **81517 中文字**（约 8.15 万字）、**72 张代码截图**、**36 张内容配图**、12 张封面；系列索引：[Spring 索引](spring/00-索引.html)。状态：✅ 系列完结；MySQL 迁出后，本仓库进度 **11/11 中间件子系列、99/99 篇（100%）**、**555046 中文字（约 55.50 万字）**、**762 张代码截图**。
 
 > 新增 SP1：`BeanFactory`、`ApplicationContext`、`DefaultListableBeanFactory`、`AbstractBeanFactory`、`BeanDefinition`、`AbstractBeanDefinition`、`GenericBeanDefinition`、`RootBeanDefinition`、`ChildBeanDefinition`、`AnnotatedGenericBeanDefinition`、`BeanDefinitionHolder`、`BeanDefinitionReaderUtils`、`BeanDefinitionParserDelegate`、`XmlBeanDefinitionReader`、`DefaultBeanDefinitionDocumentReader`、`AnnotationConfigApplicationContext`、`AnnotatedBeanDefinitionReader`、`AnnotationConfigUtils`、`ClassPathBeanDefinitionScanner`、`ClassPathScanningCandidateComponentProvider`、`AnnotationBeanNameGenerator`、`ConfigurationClassPostProcessor`、`ConfigurationClassParser`、`ConfigurationClassBeanDefinitionReader`、`ConfigurationClassEnhancer`、`ConfigurationClassUtils`、`AbstractApplicationContext`、`PostProcessorRegistrationDelegate` 等已核对；SP1 规格：6188 中文字、35 张代码图 + 1 张内容图、8 章、HTML 326.5KB；构建 `cd spring && python3 build_spring_code.py 01-IoC容器与BeanDefinition`，封面 `sp1-cover-1798113440-1080.png`，配图 `fig1-ioc-definition.png`。
 > SP1 要点：`BeanFactory` 最小 IoC 契约（getBean/containsBean/isSingleton/isPrototype/isTypeMatch/getType/getAliases/getBeanProvider；`FACTORY_BEAN_PREFIX="&"`）；`ApplicationContext extends EnvironmentCapable,ListableBeanFactory,HierarchicalBeanFactory,MessageSource,ApplicationEventPublisher,ResourcePatternResolver`；`DefaultListableBeanFactory extends AbstractAutowireCapableBeanFactory implements ConfigurableListableBeanFactory,BeanDefinitionRegistry,Serializable`，`beanDefinitionMap=ConcurrentHashMap<String,BeanDefinition>`、`beanDefinitionNames=ArrayList<String>`、`frozenBeanDefinitionNames`、`allowBeanDefinitionOverriding` 为 Boolean 默认 null 但 `isAllowBeanDefinitionOverriding()=!Boolean.FALSE.equals(...)` 即 true（Boot 常设 false）；`registerBeanDefinition` 先 `Assert`+`AbstractBeanDefinition.validate()`，覆盖不允许抛 `BeanDefinitionOverrideException`，允许则 log+put；新定义与 alias 冲突按可覆盖性移除 alias 或抛 `BeanDefinitionStoreException`；启动阶段 names.add、创建开始后同步复制 names；已有/覆盖/有 singleton 时 `resetBeanDefinition`（清 merged、`destroySingleton`、移除 primary 标记、通知 `MergedBeanDefinitionPostProcessor`、递归 reset parent 子定义），primary 记入 `primaryBeanNamesWithType`；`getBeanDefinitionNames` 冻结后返回 frozen 副本；`preInstantiateSingletons` 遍历副本，对 `!abstract && singleton` 预实例化（6.2 `backgroundInit` 走 bootstrap executor 异步，普通仍主线 `futures.join`），最后 `SmartInitializingSingleton.afterSingletonsInstantiated`；`getMergedBeanDefinition` 无 parent 复制为 Root（`cloneBeanDefinition`/`new RootBeanDefinition(bd)`），有 parent 递归取父 merged 后 `new RootBeanDefinition(pbd)`+`overrideFrom(bd)`，空 scope 补 singleton，内部 bean 外层非 singleton 强制继承 scope，merged 缓存 `mergedBeanDefinitions`；`BeanDefinition` 常量 SCOPE_SINGLETON/PROTOTYPE、ROLE_APPLICATION/SUPPORT/INFRASTRUCTURE；`AbstractBeanDefinition` 默认 scope=""、abstract=false、lazyInit=null、autowireMode=AUTOWIRE_NO、autowireCandidate=true、defaultCandidate=true、primary=false、fallback=false、backgroundInit=false、role=ROLE_APPLICATION、nonPublicAccessAllowed=true、lenientConstructorResolution=true、enforceInitMethod/DestroyMethod=true、synthetic=false；实现 `GenericBeanDefinition`（XML/声明式，parentName 可动态改）、`RootBeanDefinition`（运行时合并视图/程序化 @Bean/supplier，缓存 targetType/factoryMethodReturnType/isFactoryBean/stale）、`ChildBeanDefinition`（旧式 parent）、`AnnotatedGenericBeanDefinition`（register）、`ScannedGenericBeanDefinition`（扫描）、`ConfigurationClassBeanDefinition`（@Bean 方法，RootBeanDefinition+AnnotatedBeanDefinition）；XML：`XmlBeanDefinitionReader.doLoadBeanDefinitions`→`DocumentLoader`→`DefaultBeanDefinitionDocumentReader.doRegisterBeanDefinitions/parseBeanDefinitions`（默认命名空间 import/alias/bean/nested beans；自定义命名空间 `parseCustomElement`）→`processBeanDefinition`→`BeanDefinitionParserDelegate.parseBeanDefinitionElement`（id/name/aliases；class/parent/scope/abstract/lazy-init/autowire/depends-on/autowire-candidate/primary/init-method/destroy-method/factory-method/factory-bean；property/constructor-arg/qualifier/lookup-method/replaced-method/meta）→`BeanDefinitionReaderUtils.createBeanDefinition` 建 `GenericBeanDefinition`（classLoader 可用时尝试加载 class，否则 beanClassName；parentName）→`BeanDefinitionReaderUtils.registerBeanDefinition`（主名+aliases）；`AnnotationConfigApplicationContext` 持 `AnnotatedBeanDefinitionReader`+`ClassPathBeanDefinitionScanner`，无参构造只 new 二者，`(Class...)` register+refresh、`(String...)` scan+refresh；Reader 构造调 `AnnotationConfigUtils.registerAnnotationConfigProcessors`：设 `AnnotationAwareOrderComparator`/`ContextAnnotationAutowireCandidateResolver`，注册 `ConfigurationClassPostProcessor`、`AutowiredAnnotationBeanPostProcessor`、有 Jakarta/JSR-250 时 `CommonAnnotationBeanPostProcessor`、有 JPA 时 `PersistenceAnnotationBeanPostProcessor`、`EventListenerMethodProcessor`、`DefaultEventListenerFactory`；`doRegisterBean`：`AnnotatedGenericBeanDefinition`→`ConditionEvaluator.shouldSkip`→`CANDIDATE_ATTRIBUTE=true`→supplier→`ScopeMetadataResolver`→`AnnotationBeanNameGenerator`（显式注解 value 优先否则短类名首字母小写、前两位大写保持）→`processCommonDefinitionAnnotations`→qualifiers（Primary/Fallback/Lazy/Qualifier/customizer）→`applyScopedProxyMode`→`registerBeanDefinition`；`ClassPathBeanDefinitionScanner.doScan`：`findCandidateComponents`→scope/beanName/`postProcessBeanDefinition`/`processCommonDefinitionAnnotations`/`checkCandidate`/`applyScopedProxyMode`/register；默认 include filters：`AnnotationTypeFilter(Component.class)`（`@Service/@Repository/@Controller` 因元注解命中）+ 可选 `jakarta/javax.annotation.ManagedBean`、`jakarta/javax.inject.Named`；候选要求 independent（top-level/static nested）；有 `componentsIndex` 时可用索引；`@Configuration(proxyBeanMethods=true)` 默认 full，`proxyBeanMethods=false`/`CANDIDATE_ATTRIBUTE`/`@Component/@ComponentScan/@Import/@ImportResource/@Bean` 为 lite（`ConfigurationClassUtils`）；`ConfigurationClassPostProcessor` 实现 `BeanDefinitionRegistryPostProcessor, PriorityOrdered`（`getOrder()`=LOWEST_PRECEDENCE，但 PriorityOrdered 先于普通 BFPP）；`postProcessBeanDefinitionRegistry`/`postProcessBeanFactory` 每 registry/factory 只允许一次（identityHashCode 防重），后者兜底解析并调 `enhanceConfigurationClasses`；`processConfigBeanDefinitions` 收集候选按 order 排序，循环 `ConfigurationClassParser.parse`→validate→`ConfigurationClassBeanDefinitionReader.loadBeanDefinitions`，若注册表新增定义再筛选候选直到稳定，登记 `ImportRegistry` singleton、保存 propertySourceDescriptors、清 metadata cache；Parser：`@PropertySource`、`@ComponentScan`、`@Import`（Configuration/ImportSelector/ImportBeanDefinitionRegistrar/DeferredImportSelector）、`@ImportResource`、`@Bean`、成员类、接口 default 方法；6.2 无实例 @Bean 时 full 降 lite；Reader `@Bean`：条件不满足跳过；`name/value` 第一个 beanName 其余 alias，否则方法名；`isOverriddenByExistingDefinition`（同配置类重载→setNonUnique；scanned 同类型可替换；role>APPLICATION 可覆盖；否则禁止覆盖时 `BeanDefinitionOverrideException`；与配置类 beanName 冲突抛 `BeanDefinitionStoreException`）；静态 @Bean：beanClass=配置类+uniqueFactoryMethodName；实例 @Bean：factoryBeanName=配置类 beanName+uniqueFactoryMethodName；`autowireMode=AUTOWIRE_CONSTRUCTOR`、`processCommonDefinitionAnnotations`；读 autowireCandidate/defaultCandidate/bootstrap(BACKGROUND→backgroundInit)/initMethod/destroyMethod、@Scope value+proxyMode（非 NO→ScopedProxyCreator）；注册 `ConfigurationClassBeanDefinition`（RootBeanDefinition 子类）；`ConfigurationClassEnhancer.enhance`：已 `EnhancedConfiguration` 直接返回，CGLIB `Enhancer`+`BeanMethodInterceptor`/`BeanFactoryAwareMethodInterceptor`，full 的 @Bean 方法间调用经拦截查容器 singleton；失败抛 `BeanDefinitionStoreException` 提示 proxyBeanMethods=false；`enhanceConfigurationClasses` 设 `PRESERVE_TARGET_CLASS_ATTRIBUTE=true` 替换 beanClass，注册 `ImportAwareBeanPostProcessor`；`AbstractApplicationContext.refresh`（6.2 有 startupShutdownLock/StartupStep）：`prepareRefresh`→`obtainFreshBeanFactory`→`prepareBeanFactory`→`postProcessBeanFactory`→`invokeBeanFactoryPostProcessors`→`registerBeanPostProcessors`→`initMessageSource`→`initApplicationEventMulticaster`→`onRefresh`→`registerListeners`→`finishBeanFactoryInitialization`→`finishRefresh`；失败 `destroyBeans`+`cancelRefresh` 再抛；`PostProcessorRegistrationDelegate`：BDRPP 先 PriorityOrdered、Ordered、其余循环（直到无新），再这些 BDRPP 的 postProcessBeanFactory，再普通 BFPP PriorityOrdered/Ordered/其余；`finishBeanFactoryInitialization` 最后 `freezeConfiguration`+`preInstantiateSingletons`；`finishRefresh` 调 LifecycleProcessor.onRefresh 并发 `ContextRefreshedEvent`；`prepareBeanFactory` 设置 beanClassLoader、StandardBeanExpressionResolver、ResourceEditorRegistrar、ApplicationContextAwareProcessor、ignoreDependencyInterface（EnvironmentAware/EmbeddedValueResolverAware/ResourceLoaderAware/ApplicationEventPublisherAware/MessageSourceAware/ApplicationContextAware/ApplicationStartupAware）、resolvableDependencies（BeanFactory/ResourceLoader/ApplicationEventPublisher/ApplicationContext）、ApplicationListenerDetector、environment/systemProperties/systemEnvironment/applicationStartup 默认 bean；`@Configuration` 默认 `proxyBeanMethods=true`，full 类/方法不能 final；Spring 6.2 新字段/行为：backgroundInit（@Bean bootstrap=BACKGROUND）、defaultCandidate、fallback、满级 full 无实例 @Bean 降 lite。
